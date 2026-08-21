@@ -40,6 +40,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz stop` | Finish the current step everywhere and stop |
 | `/oz goal` | Interactive: **define a new goal**. The conversation produces the name |
 | `/oz goal <name>` | Interactive: **refine an existing goal**, then re-test what is filed under it |
+| `/oz review [id]` | Work through a derived feature checklist, a page at a time |
 | `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
 | `/oz study <question>` | Investigate in depth; deliverable is a document and a recommendation |
 | `/oz scan <dimension>` | Run the cheap probe and record parity — `documentation` or `code` |
@@ -110,6 +111,16 @@ One call, one transaction, one grouping id — so the batch is recoverable as a 
 
 That re-test is not housekeeping. The imported features inherited their goal from **which document heading they sat under** — a filing location, not a judgement that the item serves the objective, because at import time there was no objective to test against. A goal statement that is never checked against its own backlog describes an intention rather than the work.
 
+**A goal session must produce work, not just an objective.** After the objective is agreed, derive a candidate feature checklist from the documentation and the existing features, record it with `proposal_create`, and walk the principal through it a page at a time. Handing someone an objective and leaving them to invent the work themselves is where this stops being useful.
+
+Before deriving, read `proposal_rejected` for that goal. **Re-proposing something already declined is how a review queue becomes something people stop reading.**
+
+Every candidate carries `source_ref` — the doc section, feature id or file it came from. A derived list is only worth reviewing if the reader can check the derivation rather than redo it, and a candidate with no source is indistinguishable from one that was invented.
+
+Candidates that already exist as features are reported rather than listed, so nobody reviews tracked work.
+
+Then: `proposal_page` (8 at a time — a long list gets skimmed, and a skimmed checklist is worse than none because it looks reviewed), `proposal_decide` to accept or reject, `proposal_commit` to turn the accepted into features. **Rejections are kept**, with their reason, which is what stops the next derivation pass proposing them again.
+
 A goal with only a name and a priority is a filing label. Nothing in it says what is being attempted, so a worker cannot tell whether the feature it is about to build serves the goal or merely sits under it — and an autonomous system is then ordering work it does not understand.
 
 Work out, together:
@@ -148,7 +159,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 42 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 48 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -159,7 +170,8 @@ All 42 tools take an optional `cwd`. **Default to the session's own working dire
 | `parity` | `parity_gaps` |
 | `cover` | `parity_set` |
 | `goals` | `goal_list` / `goal_set` |
-| `goal` (define) | `goal_define` then `goal_refine`, both at consensus |
+| `goal` (define) | `goal_define` → `goal_refine` → `proposal_create` → review |
+| `review` | `proposal_page` → `proposal_decide` → `proposal_commit` |
 | `goal <name>` (refine) | `goal_show` → `goal_refine` → `goal_membership` → `feature_reassign` |
 | `prune` | `goal_prune` |
 | `status` | `tracker_status` |

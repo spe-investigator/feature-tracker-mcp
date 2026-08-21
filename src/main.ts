@@ -6,6 +6,7 @@ import { z } from "zod";
 import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
+import * as proposal from "./proposal.js";
 import * as store from "./store.js";
 import * as study from "./study.js";
 import * as work from "./worker.js";
@@ -1069,6 +1070,172 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await store.decideGates(ctx, a.answers)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_create",
+	{
+		description:
+			"Record a derived feature checklist for a goal, for the principal to accept or reject page " +
+			"by page. Defining a goal must produce something: read the documentation and the existing " +
+			"features, derive what the goal implies, and put it here. Candidates that already exist as " +
+			"features are reported rather than listed, so nobody reviews work that is already tracked. " +
+			"Check proposal_rejected first — do not re-propose what was already declined.",
+		inputSchema: {
+			goal: z.string(),
+			candidates: z
+				.array(
+					z.object({
+						title: z.string(),
+						body: z.string().optional(),
+						kind: z
+							.enum(["feature", "guardrail", "schema", "risk", "mitigation", "data_source", "decision"])
+							.optional(),
+						acceptance: z.string().optional(),
+						priority: z.number().int().optional(),
+						source_ref: z
+							.string()
+							.optional()
+							.describe(
+								"Where this came from — a doc section, a feature id, a file. A derived list is only useful if the reader can check the derivation instead of redoing it.",
+							),
+					}),
+				)
+				.min(1),
+			source: z.string().optional().describe("What was read to derive these."),
+			note: z.string().optional(),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await proposal.create(ctx, {
+						goal: a.goal,
+						candidates: a.candidates.map((c) => ({ ...c, sourceRef: c.source_ref })),
+						source: a.source,
+						note: a.note,
+						actor: a.actor,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_page",
+	{
+		description:
+			"One page of undecided candidates. Deliberately small — a long list gets skimmed, and a " +
+			"skimmed checklist is worse than none because it looks reviewed.",
+		inputSchema: {
+			id: z.number().int(),
+			page: z.number().int().positive().optional(),
+			per_page: z.number().int().positive().optional().describe("Default 8."),
+			include_decided: z.boolean().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await proposal.page(ctx, a.id, {
+						page: a.page,
+						perPage: a.per_page,
+						includeDecided: a.include_decided,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_decide",
+	{
+		description:
+			"Accept or reject candidates by sequence number. A rejection wants its reason more than an " +
+			"acceptance does: the reason is what a later derivation pass reads in order not to propose " +
+			"the same thing again.",
+		inputSchema: {
+			id: z.number().int(),
+			decisions: z
+				.array(
+					z.object({
+						seq: z.number().int(),
+						decision: z.enum(["accepted", "rejected"]),
+						note: z.string().optional(),
+					}),
+				)
+				.min(1),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await proposal.decide(ctx, a.id, a.decisions)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_commit",
+	{
+		description:
+			"Turn the accepted candidates into real features, in one transaction. Rejected ones are " +
+			"kept rather than deleted, so a later derivation pass can avoid re-proposing them.",
+		inputSchema: { id: z.number().int(), actor: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await proposal.commit(ctx, a.id, a.actor)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_rejected",
+	{
+		description:
+			"What was already proposed for this goal and declined, with the reason. Read this BEFORE " +
+			"deriving a new checklist: re-proposing something the principal already said no to is how a " +
+			"review queue becomes something people stop reading.",
+		inputSchema: { goal: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await proposal.rejected(ctx, a.goal)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"proposal_list",
+	{
+		description: "Proposals and how far through each review has got.",
+		inputSchema: { goal: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await proposal.list(ctx, a.goal)));
 		} catch (e) {
 			return fail(e);
 		}

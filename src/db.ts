@@ -116,6 +116,45 @@ alter table gate add column if not exists asked_count    int not null default 0;
 
 create index if not exists gate_pending_age_idx on gate (status, raised_at) where status = 'pending';
 
+-- ------------------------------------------------------ derived proposals
+-- Defining a goal must produce something. Oz reads the documentation and the
+-- existing features and derives a candidate feature set for the goal, which the
+-- principal accepts or rejects a page at a time.
+--
+-- Rejections are kept, not discarded. "We considered this and said no" is the
+-- information that stops the same candidate being re-derived from the same
+-- documents next month, and without it every derivation pass re-proposes
+-- everything that was already declined.
+create table if not exists proposal (
+  id         bigserial primary key,
+  goal       text,
+  source     text,
+  note       text,
+  created_at timestamptz not null default now(),
+  created_by text,
+  git_commit text
+);
+
+create table if not exists proposal_item (
+  proposal_id bigint not null references proposal(id) on delete cascade,
+  seq         int    not null,
+  title       text   not null,
+  body        text,
+  kind        text   not null default 'feature',
+  acceptance  text,
+  priority    int,
+  source_ref  text,
+  decision    text   not null default 'pending'
+                check (decision in ('pending','accepted','rejected')),
+  note        text,
+  feature_id  text references feature(id),
+  decided_at  timestamptz,
+  primary key (proposal_id, seq)
+);
+
+create index if not exists proposal_item_pending_idx on proposal_item (proposal_id, decision, seq);
+
+
 create index if not exists feature_title_trgm_idx on feature using gin (title gin_trgm_ops);
 
 -- ---------------------------------------------------------------- parity
