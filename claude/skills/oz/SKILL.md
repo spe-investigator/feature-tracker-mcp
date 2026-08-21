@@ -129,19 +129,39 @@ It is a conversation, not a single shot. Same algorithm the `ask-*` skills descr
 
 **A hard gate arrives with the argument already had** — both positions, the round count, and why the loop failed. The principal is answering the residue where two specialists genuinely disagree, which is where their judgement is the thing that is actually needed.
 
+### Which channel, and what it costs
+
+**Naming the peer generically is how a refine pass ends up costing an hour.** The three channels are not interchangeable, and the expensive one is the default nobody chose.
+
+| Channel | What it is for | Cost per call |
+|---|---|---|
+| `ask-chat` (ChatGPT/Codex) | **The default.** Derivation from documents, design argument, anything where a second specialist reading the same files is the point | Fast. Reads files itself, one pass |
+| `ask-claude` | A derivation that needs checking **line by line** — mathematics, whether a proof holds, whether an algorithm is correct | **`effort: max` and `rounds: 2` by default, timeout 600s *per round*. Budget up to 20 minutes.** |
+| `ask-deepseek` | A different training lineage, so it disagrees in different places. Reach for it when the question turns on judgement or approach rather than a derivation | `effort: max`, `rounds: 2` |
+
+**Use `ask-chat` unless you can say why not.** Goal and feature refinement is derivation from documents that already state the answer; running it through a max-effort line-by-line checker spends twenty minutes proving something that was written down. The channel is recorded per conferral, so a batch can mix them.
+
+**When you do reach for `ask-claude`, pass `rounds: 1` unless the second pass is the point.** The first round interrogates; the second deepens its own questions. For a check, one is usually enough and it halves the wall clock.
+
+**The rounds compound, and they are not the same rounds.** oz's cap of 4 counts *conferral* rounds — your exchanges. `ask-claude` runs 2 internal passes inside each one. Three conferral rounds on that channel is six max-effort runs. Watch for this before starting a loop there.
+
+**There is no progress output.** Every channel is a synchronous call with no streaming, so a long one is indistinguishable from a hung one. Say what you are waiting on and roughly how long before you make the call, so silence is expected rather than alarming.
+
 ### Who drafts
 
 The peer is a checker in most places and the **author** in one.
 
-| Activity | Primary | Checker |
-|---|---|---|
-| `study_design` — method, decisive evidence, falsifier | **peer** | Claude |
-| Anything turning on mathematics or a derivation | **peer** | Claude |
-| `goal_refine` / `feature_refine` — drafting from documents | Claude | peer |
-| `checkpoint` — a design session's output | Claude | peer |
-| A finished diff | Claude | peer |
+| Activity | Primary | Checker | Channel |
+|---|---|---|---|
+| `study_design` — method, decisive evidence, falsifier | **peer** | Claude | `ask-chat`, or `ask-claude` if the method is mathematical |
+| Anything turning on mathematics or a derivation | **peer** | Claude | `ask-claude` |
+| `goal_refine` / `feature_refine` — drafting from documents | Claude | peer | `ask-chat` |
+| `checkpoint` — a design session's output | Claude | peer | `ask-chat` |
+| A finished diff | Claude | peer | `ask-chat` |
 
 **Pre-registration is the peer's to write.** A method is attacked best by whoever did not write it, and the falsifier — how would my expected answer be wrong — is precisely the question a single reasoner is least able to ask itself.
+
+**One conferral per batch means one call, not one per item.** `goal_refine_batch` and `feature_refine_batch` take a single conferral covering everything in the call, because the pair argues about the *set* — whether the objectives overlap, whether one swallows another, whether the criteria are consistent — and that argument does not decompose. Five goals is **one** exchange with all five in front of the peer, not five exchanges. Doing it per item multiplies the wall clock by the batch size and asks a worse question each time.
 
 ### Code
 
@@ -192,9 +212,10 @@ One call, one transaction, one grouping id — so the batch is recoverable as a 
 1. `goal_unrefined` for the work list — each row carries its `doc_ref` where one is known — and `project_boundaries` for what is already ruled out
    - Each row carries a `reason`: `no_objective` means nothing was ever written; **`no_conferral` means one model wrote it and nobody argued with it**. The second reads as finished, which is why it needs surfacing — draft against the existing text rather than from scratch, and put the disagreement to the peer.
 2. **Read each source document once, then slice it by heading.** Goals whose `doc_ref` is null are the ones to locate; goals that have one are read straight from that section. Every goal's preamble already states its objective, so drafting is derivation, not invention
-3. Record them all with `goal_refine_batch`, **setting `doc_ref` on every goal** — file plus heading anchor. The tool stamps the commit it was read at
-4. **Raise a gate for each genuine decision** that the documents do not settle, and say so in the summary
-5. Then derive each goal's feature checklist with `derive_features` and review
+3. **Confer once, on the whole set.** One `ask_chatgpt` call with all the drafts in front of it — not one per goal. Say what you are waiting on before you make it, since the call produces no output until it returns
+4. Record them all with `goal_refine_batch`, **setting `doc_ref` on every goal** — file plus heading anchor — and the one conferral covering the batch. The tool stamps the commit it was read at
+5. **Raise a gate for each genuine decision** that the documents do not settle, and say so in the summary
+6. Then derive each goal's feature checklist with `derive_features` and review
 
 **Read the file once.** Several goals usually live in one document as sibling headings, so a read-per-goal is the same file two or three times over. Read it, split on the headings, draft the lot.
 

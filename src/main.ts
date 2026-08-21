@@ -54,7 +54,9 @@ const CONFERRAL = z
 		peer: z
 			.string()
 			.optional()
-			.describe("Which channel: chatgpt, claude-hard, deepseek. Defaults to chatgpt."),
+			.describe(
+				"Which channel: chatgpt, claude-hard, deepseek. Defaults to chatgpt, and chatgpt is almost always right — it reads the files itself in one pass. claude-hard runs at max effort over two rounds with a 600s timeout PER ROUND, so reach for it only when a derivation needs checking line by line, and pass rounds:1 unless the second pass is the point.",
+			),
 		thread_id: z.string().optional().describe("The peer thread, so the exchange stays resumable and auditable."),
 		rounds: z
 			.number()
@@ -86,6 +88,13 @@ const CONFERRAL = z
 			.string()
 			.optional()
 			.describe("What the peer said it was missing, in its own words. The tell for a thin brief."),
+		duration_ms: z
+			.number()
+			.int()
+			.optional()
+			.describe(
+				"Wall clock the exchange took, in milliseconds. Record it — channel choice stays folklore until the cost is measured, and confer_digest reports it per channel.",
+			),
 		actor: z.string().optional(),
 	})
 	.optional();
@@ -1321,7 +1330,7 @@ server.registerTool(
 				.min(1),
 			actor: z.string().optional(),
 			conferral: CONFERRAL.describe(
-				"Required. One conferral covers the batch: the pair argues about the SET of objectives — whether they overlap, whether one swallows another — and that argument does not decompose into one review per goal.",
+				"Required. ONE conferral and ONE peer call for the whole batch — not one per goal, which multiplies the wall clock by the batch size and asks a worse question each time. The pair argues about the SET of objectives — whether they overlap, whether one swallows another — and that argument does not decompose into one review per goal.",
 			),
 			cwd: CWD,
 		},
@@ -1374,7 +1383,7 @@ server.registerTool(
 				.min(1),
 			actor: z.string().optional(),
 			conferral: CONFERRAL.describe(
-				"Required. One conferral covers the batch. Acceptance criteria are argued as a set — whether they are testable, whether they would let a worker call something done that is not.",
+				"Required. ONE conferral and ONE peer call for the whole batch, not one per feature. Acceptance criteria are argued as a set — whether they are testable, whether they would let a worker call something done that is not.",
 			),
 			cwd: CWD,
 		},

@@ -458,6 +458,16 @@ create table if not exists conferral (
     check (outcome not in ('stalemate','regression') or length(peer_position) > 0)
 );
 
+
+-- What the exchange actually cost in wall clock.
+--
+-- Channel choice was folklore until this existed: ask-claude runs at max effort
+-- over two rounds against a 600s-per-round timeout, which is right for checking
+-- a derivation line by line and catastrophic for deriving an objective from a
+-- document that already states it. Recording the cost is what lets the next
+-- decision be measured rather than argued.
+alter table conferral add column if not exists duration_ms bigint;
+
 create index if not exists conferral_subject_idx
   on conferral (subject_kind, subject_id, at desc);
 create index if not exists conferral_unsettled_idx

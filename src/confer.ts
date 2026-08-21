@@ -47,6 +47,8 @@ export interface ConferralInput {
 	/** What the peer said it was missing, in its own words. */
 	lacked?: string;
 	actor?: string;
+	/** Wall clock the exchange took. Makes channel cost measurable. */
+	duration_ms?: number;
 }
 
 export function settled(outcome: Outcome): boolean {
@@ -125,8 +127,9 @@ export async function record(
 	const r = await q.query<{ id: number }>(
 		`insert into conferral
 		   (subject_kind, subject_id, peer, thread_id, rounds, outcome, asked,
-		    claude_position, peer_position, resolution, incorporated, lacked, actor, git_commit)
-		 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		    claude_position, peer_position, resolution, incorporated, lacked, actor, git_commit,
+		    duration_ms)
+		 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 		 returning id`,
 		[
 			kind,
@@ -143,6 +146,7 @@ export async function record(
 			c.lacked ?? null,
 			c.actor ?? "claude",
 			ctx.git.commit,
+			c.duration_ms ?? null,
 		],
 	);
 	return r.rows[0].id;
@@ -213,9 +217,22 @@ export async function digest(ctx: Ctx) {
 		  where g.class = 'hard' and g.status = 'pending' order by g.raised_at asc`,
 	);
 	const total = byOutcome.rows.reduce((a, r) => a + r.n, 0);
+	// Channel choice was folklore until this existed. ask-claude at max effort
+	// over two rounds is right for checking a derivation line by line and wrong
+	// for deriving an objective from a document that already states it -- and
+	// telling those apart needs the measurement, not the argument.
+	const byPeer = await ctx.pool.query(
+		`select peer, count(*)::int n, sum(rounds)::int rounds,
+		        round(avg(duration_ms) / 1000.0)::int avg_seconds,
+		        round(max(duration_ms) / 1000.0)::int worst_seconds
+		   from conferral where duration_ms is not null
+		  group by peer order by avg_seconds desc nulls last`,
+	);
+
 	return {
 		total,
 		by_outcome: byOutcome.rows,
+		cost_by_channel: byPeer.rows,
 		peer_changed_the_answer: moved.rows,
 		could_not_settle: escalated.rows,
 		note:
