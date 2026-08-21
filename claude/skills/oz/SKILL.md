@@ -190,6 +190,7 @@ One call, one transaction, one grouping id — so the batch is recoverable as a 
 **`/oz refine goals`**
 
 1. `goal_unrefined` for the work list — each row carries its `doc_ref` where one is known — and `project_boundaries` for what is already ruled out
+   - Each row carries a `reason`: `no_objective` means nothing was ever written; **`no_conferral` means one model wrote it and nobody argued with it**. The second reads as finished, which is why it needs surfacing — draft against the existing text rather than from scratch, and put the disagreement to the peer.
 2. **Read each source document once, then slice it by heading.** Goals whose `doc_ref` is null are the ones to locate; goals that have one are read straight from that section. Every goal's preamble already states its objective, so drafting is derivation, not invention
 3. Record them all with `goal_refine_batch`, **setting `doc_ref` on every goal** — file plus heading anchor. The tool stamps the commit it was read at
 4. **Raise a gate for each genuine decision** that the documents do not settle, and say so in the summary

@@ -514,6 +514,24 @@ create index if not exists gate_class_idx on gate (class, status, raised_at);
 update gate set class = 'hard' where conferral_id is null and class = 'soft';
 
 
+-- A gate is a question asked of a tree that has since moved on.
+--
+-- It records the state of the world at raised_at and nothing re-checks it, so
+-- work that lands afterwards can answer the question, invalidate its premise,
+-- or turn its options into things that already exist -- and the queue keeps
+-- asking regardless, because the row still says pending. Being asked to decide
+-- something the codebase already decided is how a principal learns that the
+-- queue is not worth reading.
+--
+-- Reconciling is therefore a first-class exit, but an evidenced one: 'moot'
+-- must cite what settled it, and it lands as 'settled' rather than
+-- approved/rejected so it stays reversible by gate_reopen and never
+-- impersonates a decision the principal took.
+alter table gate add column if not exists reconciled_at       timestamptz;
+alter table gate add column if not exists reconciled_evidence text;
+alter table gate add column if not exists prior_question      text;
+
+
 insert into setting (key, value) values
   ('require_conferral',    'true'),
   ('conferral_round_cap',  '4'),

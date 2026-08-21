@@ -1542,6 +1542,41 @@ server.registerTool(
 );
 
 server.registerTool(
+	"gate_reconcile",
+	{
+		description:
+			"Re-check a pending gate against the tree as it is now. A gate freezes its question at the " +
+			"moment it was raised and nothing re-reads it, so work that lands afterwards can answer it, " +
+			"invalidate its premise, or build the very thing it asks whether to build -- and it goes on " +
+			"being asked, because the row still says pending. Run this over every pending gate before " +
+			"putting any of them to the principal. 'moot' closes it as settled (never as a decision they " +
+			"did not take, and reversible with gate_reopen); 'repose' rewrites the question and resets " +
+			"asked_count. Both require evidence naming a path or a commit.",
+		inputSchema: {
+			id: z.number().int(),
+			verdict: z
+				.enum(["moot", "repose"])
+				.describe("moot: the tree answers it. repose: still a decision, but the premise moved."),
+			evidence: z
+				.string()
+				.describe("What you read that settles or changes it -- paths, or a commit. Not 'I checked'."),
+			question: z.string().optional().describe("repose: the new question, against the tree as it is."),
+			context: z.string().optional(),
+			options: z.string().optional().describe("repose: the options as they now stand."),
+			recommendation: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await store.reconcileGate(ctx, a)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
 	"gate_reopen",
 	{
 		description:

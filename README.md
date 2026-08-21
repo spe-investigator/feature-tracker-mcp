@@ -64,8 +64,7 @@ Driven through the `/oz` skill.
 
 | Command | Does |
 |---|---|
-| `/oz questions` | The question round — every pending decision, answered in one sitting |
-| `/oz watch` | Alert this session when a question is raised |
+| `/oz watch` | Watches, and prompts you with the pending gates as a pickable checklist. The only path from a raised gate to a decision |
 | `/oz gates` · `/oz approve` · `/oz reject` | The gate queue |
 | `/oz status` · `/oz table` · `/oz history` | Counts, items, the append-only record |
 | `/oz parity [goal]` · `/oz scan <dimension>` | Coverage, and the cheap probe that populates it |

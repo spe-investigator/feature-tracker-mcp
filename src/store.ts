@@ -454,6 +454,96 @@ export async function raiseGate(
 }
 
 /**
+ * Re-checks a pending gate against the tree as it is now, rather than as it was
+ * when the gate was raised.
+ *
+ * A gate freezes a question at raised_at. Work lands afterwards, and nothing
+ * re-reads the question against it -- so a gate asking whether to build a thing
+ * goes on asking after the thing is built, and the options it offers describe a
+ * repository that no longer exists. The principal is then asked to decide
+ * something the codebase already decided, which teaches them that the queue is
+ * noise and costs more than the gate ever saved.
+ *
+ * Two exits, and the difference matters:
+ *
+ * - 'moot'   -- the tree answers it. Closed as 'settled', never as
+ *               approved/rejected: nobody decided it, so recording a decision
+ *               would put words in the principal's mouth, and 'settled' is the
+ *               status gate_reopen can pull back.
+ * - 'repose' -- a decision is still needed but the premise moved. The question
+ *               is rewritten, asked_count resets because the new question has
+ *               never been asked, and prior_question keeps what it used to say.
+ *
+ * Both demand evidence naming a path or a commit. Without that requirement
+ * "reconcile" becomes a way for an agent to make an inconvenient question
+ * disappear, which is strictly worse than the staleness it fixes -- a stale
+ * gate wastes a minute, a silently dismissed one loses the decision.
+ */
+export async function reconcileGate(
+	ctx: Ctx,
+	input: {
+		id: number;
+		verdict: "moot" | "repose";
+		evidence: string;
+		question?: string;
+		context?: string;
+		options?: string;
+		recommendation?: string;
+	},
+) {
+	const evidence = input.evidence?.trim() ?? "";
+	// Mechanical, because "I checked" is exactly the claim that needs backing:
+	// a path or a sha is something the next reader can go and look at.
+	if (!/[A-Za-z0-9_.-]+\.[a-z]{1,4}|[0-9a-f]{7,40}|[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/.test(evidence) || evidence.length < 30) {
+		throw new Error(
+			"Reconciling needs evidence that names what was read -- a file path, a directory, or a " +
+				"commit sha -- not an assertion that a check happened. What you cite is what the next " +
+				"person re-reads when they ask why this stopped being a question.",
+		);
+	}
+	if (input.verdict === "repose" && !input.question?.trim()) {
+		throw new Error("Reposing a gate needs the new question. Without it the old framing simply survives.");
+	}
+
+	const git = ctx.git;
+	const stamp = git.commit ? `${evidence} (checked at ${git.commit}${git.dirty ? ", tree dirty" : ""})` : evidence;
+
+	if (input.verdict === "moot") {
+		const row = await ctx.pool.query(
+			`update gate
+			    set status = 'settled', decided_at = now(), reconciled_at = now(),
+			        reconciled_evidence = $2,
+			        decision_note = 'moot on reconcile: ' || $2
+			  where id = $1 and status = 'pending'
+			  returning id, kind, question, decision_note`,
+			[input.id, stamp],
+		);
+		if (row.rowCount === 0) throw new Error(`Gate ${input.id} is not pending, so there is nothing to reconcile.`);
+		return {
+			...row.rows[0],
+			now: "settled as moot -- not a decision the principal took. gate_reopen pulls it back if the tree is read wrong",
+		};
+	}
+
+	const row = await ctx.pool.query(
+		`update gate
+		    set question = $2,
+		        context = coalesce($3, context),
+		        options = coalesce($4, options),
+		        recommendation = coalesce($5, recommendation),
+		        prior_question = question,
+		        asked_count = 0,
+		        reconciled_at = now(),
+		        reconciled_evidence = $6
+		  where id = $1 and status = 'pending'
+		  returning id, kind, question, prior_question, asked_count`,
+		[input.id, input.question, input.context ?? null, input.options ?? null, input.recommendation ?? null, stamp],
+	);
+	if (row.rowCount === 0) throw new Error(`Gate ${input.id} is not pending, so there is nothing to reconcile.`);
+	return { ...row.rows[0], now: "re-posed against the current tree; it will be asked as if new" };
+}
+
+/**
  * Reopens a gate the pair settled.
  *
  * Auto-settling is only safe because it is reversible. Two models can be

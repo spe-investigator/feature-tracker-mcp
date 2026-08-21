@@ -311,13 +311,32 @@ export async function showGoal(ctx: Ctx, name: string) {
 	return { goal: g.rows[0], counts: counts.rows };
 }
 
-/** Goals with no objective recorded — they cannot be reasoned about yet. */
+/**
+ * Goals not yet fit to order work against, worst first.
+ *
+ * Two things disqualify a goal, and conflating them would hide the second. An
+ * objective nobody wrote is the obvious one. An objective one model wrote and
+ * nobody argued with is the other: it reads as finished, so nothing surfaces it
+ * again, and the judgement it encodes was never tested. Both belong on the same
+ * work list because one pass fixes both -- but they are reported apart, because
+ * "never written" and "never challenged" want different drafting.
+ */
 export async function unrefinedGoals(ctx: Ctx) {
 	const rows = await ctx.pool.query(
-		`select c.name, c.doc_ref, count(f.id)::int as items
-		   from goal c left join feature f on f.goal_id = c.id
-		  where c.objective is null or c.done_means is null
-		  group by c.name, c.doc_ref order by count(f.id) desc`,
+		`select c.name, c.doc_ref, count(f.id)::int as items,
+		        case when c.objective is null or c.done_means is null
+		             then 'no_objective' else 'no_conferral' end as reason,
+		        c.refined_by, c.refined_at
+		   from goal c
+		   left join feature f on f.goal_id = c.id
+		  where c.objective is null
+		     or c.done_means is null
+		     or not exists (
+		          select 1 from conferral x
+		           where x.subject_kind = 'goal' and x.subject_id = c.name
+		        )
+		  group by c.name, c.doc_ref, c.objective, c.done_means, c.refined_by, c.refined_at
+		  order by count(f.id) desc`,
 	);
 	return rows.rows;
 }
