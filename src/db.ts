@@ -80,6 +80,122 @@ create index if not exists feature_status_idx on feature (status, priority, id);
 create index if not exists feature_event_feature_idx on feature_event (feature_id, at desc);
 create index if not exists gate_status_idx on gate (status, raised_at);
 create index if not exists feature_title_trgm_idx on feature using gin (title gin_trgm_ops);
+
+-- ---------------------------------------------------------------- parity
+-- Work is only done when it is done in every dimension. Tracking only code
+-- lets documentation, tests, screens and deployed state drift silently, and
+-- drift is discovered late and expensively. Each feature carries a row per
+-- dimension so a gap is a query, not an audit.
+create table if not exists parity_dimension (
+  name        text primary key,
+  ord         int  not null,
+  cheap_probe text
+);
+
+insert into parity_dimension (name, ord, cheap_probe) values
+  ('code',            1, 'symbol exists / file present'),
+  ('tests_unit',      2, 'test named for the symbol exists and passes'),
+  ('tests_functional',3, 'end-to-end path exercised'),
+  ('documentation',   4, 'referenced in docs, and the reference is current'),
+  ('screens',         5, 'surface exists and is reachable in a flow'),
+  ('builds',          6, 'builds green on the branch that carries it'),
+  ('infrastructure',  7, 'migration applied / resource exists in the target'),
+  ('features',        8, 'tracked here, with acceptance criteria')
+on conflict (name) do nothing;
+
+create table if not exists feature_parity (
+  feature_id  text not null references feature(id) on delete cascade,
+  dimension   text not null references parity_dimension(name),
+  state       text not null default 'unknown'
+                check (state in ('unknown','missing','partial','satisfied','not_applicable')),
+  detail      text,
+  checked_at  timestamptz,
+  checked_by  text,
+  primary key (feature_id, dimension)
+);
+
+-- ----------------------------------------------------------- dependencies
+-- The imported tracker had a "Depends on" column that the first import
+-- flattened. Priority order is meaningless without it: a worker cannot take
+-- the next item if it cannot tell what that item is waiting on.
+create table if not exists feature_dependency (
+  feature_id    text not null references feature(id) on delete cascade,
+  depends_on_id text not null references feature(id) on delete cascade,
+  note          text,
+  primary key (feature_id, depends_on_id),
+  check (feature_id <> depends_on_id)
+);
+
+-- ------------------------------------------------------------- workers
+create table if not exists worker (
+  name          text primary key,
+  category      text,
+  session_id    text,
+  worktree      text,
+  status        text not null default 'running'
+                  check (status in ('running','paused','stopped','dead')),
+  started_at    timestamptz not null default now(),
+  heartbeat_at  timestamptz not null default now()
+);
+
+-- Claims are leases, not flags. A worker that dies holding a boolean blocks
+-- its feature forever; a lease expires and the work becomes available again.
+create table if not exists claim (
+  feature_id   text primary key references feature(id) on delete cascade,
+  worker       text not null,
+  claimed_at   timestamptz not null default now(),
+  lease_until  timestamptz not null,
+  released_at  timestamptz
+);
+
+-- ------------------------------------------------------------ directives
+-- Broadcast, not point-to-point. "Stop" must reach every worker, including
+-- ones that were not running when it was issued.
+create table if not exists directive (
+  id         bigserial primary key,
+  kind       text not null check (kind in ('stop','pause','resume','rescan')),
+  scope      text,
+  issued_at  timestamptz not null default now(),
+  issued_by  text,
+  note       text
+);
+
+create table if not exists directive_ack (
+  directive_id bigint not null references directive(id) on delete cascade,
+  worker       text   not null,
+  acked_at     timestamptz not null default now(),
+  primary key (directive_id, worker)
+);
+
+-- ---------------------------------------------------------------- config
+create table if not exists setting (
+  key   text primary key,
+  value text not null
+);
+
+-- Parallelism is capped by category rather than by token budget: the limit
+-- that matters is how many things are being changed at once, not how much was
+-- spent doing it.
+insert into setting (key, value) values
+  ('max_parallel_categories', '2'),
+  ('max_parallel_features_per_category', '1'),
+  ('lease_minutes', '20'),
+  ('stale_after_minutes', '5')
+on conflict (key) do nothing;
+
+-- Every feature must belong to a category, or nobody picks it up.
+insert into category (name, prefix) values ('Miscellaneous', 'MISC')
+on conflict (name) do nothing;
+
+alter table category add column if not exists priority int not null default 100;
+alter table category add column if not exists max_parallel int not null default 1;
+
+alter table feature add column if not exists acceptance text;
+alter table feature add column if not exists closed_commit text;
+
+create index if not exists claim_lease_idx on claim (lease_until) where released_at is null;
+create index if not exists worker_heartbeat_idx on worker (heartbeat_at);
+create index if not exists feature_parity_gap_idx on feature_parity (dimension, state);
 `;
 
 export interface ProjectDb {

@@ -113,9 +113,63 @@ export interface OzHandle {
 	started: boolean;
 }
 
+
+/**
+ * Starts the Docker daemon if it is not already up.
+ *
+ * The tracker is meant to be always-on and several workers depend on it, so a
+ * stopped daemon must not be a dead end -- it took the tracker down mid-session
+ * once already. Failure here is loud and names the daemon, because the
+ * confusing version of this outage is a connection error that looks like a bug
+ * in the tracker.
+ */
+async function ensureDockerRunning(): Promise<void> {
+	const probe = async () => (await run("docker", ["info"], undefined, 15_000)).code === 0;
+	if (await probe()) return;
+
+	if (process.platform === "win32") {
+		const candidates = [
+			`${process.env.ProgramFiles ?? "C:\Program Files"}\Docker\Docker\Docker Desktop.exe`,
+			`${process.env.LOCALAPPDATA ?? ""}\Docker\Docker Desktop.exe`,
+		];
+		for (const exe of candidates) {
+			const started = await run(
+				"powershell",
+				[
+					"-NoProfile",
+					"-Command",
+					`if (Test-Path "${exe}") { Start-Process -FilePath "${exe}"; exit 0 } else { exit 1 }`,
+				],
+				undefined,
+				30_000,
+			);
+			if (started.code === 0) break;
+		}
+	} else {
+		// systemd is the common case on a Linux VM. Without privileges this
+		// fails, and the wait below then reports it plainly.
+		await run("systemctl", ["start", "docker"], undefined, 30_000);
+	}
+
+	// Docker Desktop takes a while to hand over a working daemon.
+	const deadline = Date.now() + 180_000;
+	while (Date.now() < deadline) {
+		if (await probe()) return;
+		await new Promise((r) => setTimeout(r, 3000));
+	}
+
+	throw new Error(
+		"The Docker daemon is not running and could not be started automatically. " +
+			"The tracker database runs in a container, so nothing can be read or written until it is up. " +
+			"Start Docker and retry.",
+	);
+}
+
 export async function ensureOz(projectRoot: string, slug: string): Promise<OzHandle> {
 	const dir = ozDir(projectRoot);
 	await mkdir(join(dir, "pgdata"), { recursive: true });
+
+	await ensureDockerRunning();
 
 	const config = await loadOrCreateConfig(dir, slug);
 	await writeFile(join(dir, ".gitignore"), GITIGNORE, "utf8");
