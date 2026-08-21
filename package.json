@@ -1,0 +1,26 @@
+{
+  "name": "feature-tracker-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Project-agnostic feature and decision-gate tracker. One Postgres database per project, atomic ids, append-only history stamped with the git commit.",
+  "license": "MIT",
+  "main": "dist/main.js",
+  "bin": { "feature-tracker-mcp": "dist/main.js" },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "prepare": "npm run build",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "pg": "^8.13.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.4.2"
+  },
+  "engines": { "node": ">=18" }
+}
