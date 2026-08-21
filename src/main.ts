@@ -6,7 +6,7 @@ import { z } from "zod";
 import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
-import * as proposal from "./proposal.js";
+import * as derive from "./derive.js";
 import * as store from "./store.js";
 import * as study from "./study.js";
 import * as work from "./worker.js";
@@ -1077,14 +1077,14 @@ server.registerTool(
 );
 
 server.registerTool(
-	"proposal_create",
+	"derive_features",
 	{
 		description:
-			"Record a derived feature checklist for a goal, for the principal to accept or reject page " +
-			"by page. Defining a goal must produce something: read the documentation and the existing " +
-			"features, derive what the goal implies, and put it here. Candidates that already exist as " +
-			"features are reported rather than listed, so nobody reviews work that is already tracked. " +
-			"Check proposal_rejected first — do not re-propose what was already declined.",
+			"Derive a feature checklist for a goal from the documentation and existing features, and put " +
+			"it straight in the backlog at 'proposed' — recorded, not yet agreed. Defining a goal must " +
+			"produce work, not just an objective. Call project_boundaries FIRST: re-proposing something " +
+			"already refused wastes a review round and teaches the principal that the queue does not learn. " +
+			"Candidates matching an existing feature are reported rather than created.",
 		inputSchema: {
 			goal: z.string(),
 			candidates: z
@@ -1100,9 +1100,7 @@ server.registerTool(
 						source_ref: z
 							.string()
 							.optional()
-							.describe(
-								"Where this came from — a doc section, a feature id, a file. A derived list is only useful if the reader can check the derivation instead of redoing it.",
-							),
+							.describe("Where this came from — a doc section, feature id or file, so the derivation can be checked rather than redone."),
 					}),
 				)
 				.min(1),
@@ -1115,28 +1113,22 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) =>
-				result(
-					await proposal.create(ctx, {
-						goal: a.goal,
-						candidates: a.candidates.map((c) => ({ ...c, sourceRef: c.source_ref })),
-						source: a.source,
-						note: a.note,
-						actor: a.actor,
-					}),
-				),
+				result(await derive.derive(ctx, {
+					goal: a.goal,
+					candidates: a.candidates.map((c) => ({ ...c, sourceRef: c.source_ref })),
+					source: a.source, note: a.note, actor: a.actor,
+				})),
 			);
-		} catch (e) {
-			return fail(e);
-		}
+		} catch (e) { return fail(e); }
 	},
 );
 
 server.registerTool(
-	"proposal_page",
+	"derive_page",
 	{
 		description:
-			"One page of undecided candidates. Deliberately small — a long list gets skimmed, and a " +
-			"skimmed checklist is worse than none because it looks reviewed.",
+			"A page of a derivation still awaiting review. Deliberately small — a long list gets " +
+			"skimmed, and a skimmed checklist is worse than none because it looks reviewed.",
 		inputSchema: {
 			id: z.number().int(),
 			page: z.number().int().positive().optional(),
@@ -1148,97 +1140,78 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) =>
-				result(
-					await proposal.page(ctx, a.id, {
-						page: a.page,
-						perPage: a.per_page,
-						includeDecided: a.include_decided,
-					}),
-				),
+				result(await derive.page(ctx, a.id, { page: a.page, perPage: a.per_page, includeDecided: a.include_decided })),
 			);
-		} catch (e) {
-			return fail(e);
-		}
+		} catch (e) { return fail(e); }
 	},
 );
 
 server.registerTool(
-	"proposal_decide",
+	"derive_review",
 	{
 		description:
-			"Accept or reject candidates by sequence number. A rejection wants its reason more than an " +
-			"acceptance does: the reason is what a later derivation pass reads in order not to propose " +
-			"the same thing again.",
+			"Review backlogged features: promote to 'agreed', reassign, or drop. Rejection means two " +
+			"different things — 'wrong_goal' is a routing error and the feature is still wanted, so it " +
+			"is MOVED not dropped; 'not_wanted' is a decision about the project. A rejection REQUIRES a " +
+			"rationale: accumulated rationales are how the project defines what it is not, and 'no' " +
+			"without a reason cannot be reasoned from.",
 		inputSchema: {
-			id: z.number().int(),
 			decisions: z
 				.array(
 					z.object({
-						seq: z.number().int(),
+						id: z.string(),
 						decision: z.enum(["accepted", "rejected"]),
+						reason: z
+							.enum(["wrong_goal", "not_wanted", "duplicate", "unclear", "superseded"])
+							.optional(),
+						reroute_goal: z.string().optional().describe("Required with reason 'wrong_goal'."),
+						rationale: z
+							.string()
+							.optional()
+							.describe("Required when rejecting. WHY — this becomes part of the project's negative definition."),
 						note: z.string().optional(),
 					}),
 				)
 				.min(1),
+			actor: z.string().optional(),
 			cwd: CWD,
 		},
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await proposal.decide(ctx, a.id, a.decisions)));
-		} catch (e) {
-			return fail(e);
-		}
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await derive.review(ctx, a.decisions.map((d) => ({ ...d, rerouteGoal: d.reroute_goal })), a.actor)),
+			);
+		} catch (e) { return fail(e); }
 	},
 );
 
 server.registerTool(
-	"proposal_commit",
+	"project_boundaries",
 	{
 		description:
-			"Turn the accepted candidates into real features, in one transaction. Rejected ones are " +
-			"kept rather than deleted, so a later derivation pass can avoid re-proposing them.",
-		inputSchema: { id: z.number().int(), actor: z.string().optional(), cwd: CWD },
-	},
-	async (a) => {
-		try {
-			return await withCtx(a.cwd, async (ctx) => result(await proposal.commit(ctx, a.id, a.actor)));
-		} catch (e) {
-			return fail(e);
-		}
-	},
-);
-
-server.registerTool(
-	"proposal_rejected",
-	{
-		description:
-			"What was already proposed for this goal and declined, with the reason. Read this BEFORE " +
-			"deriving a new checklist: re-proposing something the principal already said no to is how a " +
-			"review queue becomes something people stop reading.",
-		inputSchema: { goal: z.string(), cwd: CWD },
-	},
-	async (a) => {
-		try {
-			return await withCtx(a.cwd, async (ctx) => result(await proposal.rejected(ctx, a.goal)));
-		} catch (e) {
-			return fail(e);
-		}
-	},
-);
-
-server.registerTool(
-	"proposal_list",
-	{
-		description: "Proposals and how far through each review has got.",
+			"What this project is NOT: goals' stated non-goals, plus every refusal with its reasoning. " +
+			"The accumulated negative definition — boundaries nobody wrote into a goal statement but " +
+			"which were decided one refusal at a time. Read before deriving or proposing anything.",
 		inputSchema: { goal: z.string().optional(), cwd: CWD },
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await proposal.list(ctx, a.goal)));
-		} catch (e) {
-			return fail(e);
-		}
+			return await withCtx(a.cwd, async (ctx) => result(await derive.boundaries(ctx, a.goal)));
+		} catch (e) { return fail(e); }
+	},
+);
+
+server.registerTool(
+	"derive_list",
+	{
+		description: "Derivations and how far each review has got.",
+		inputSchema: { goal: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await derive.list(ctx, a.goal)));
+		} catch (e) { return fail(e); }
 	},
 );
 

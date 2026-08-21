@@ -154,6 +154,44 @@ create table if not exists proposal_item (
 
 create index if not exists proposal_item_pending_idx on proposal_item (proposal_id, decision, seq);
 
+-- Derived features land straight in the backlog at 'proposed', not in a side
+-- table. Work held in a parallel review queue is work that disappears when the
+-- review is abandoned halfway, and it forces every other tool to know about two
+-- kinds of feature.
+alter table feature add column if not exists proposal_id      bigint references proposal(id);
+alter table feature add column if not exists source_ref       text;
+alter table feature add column if not exists reject_reason    text;
+-- The rationale, not just the category. Accumulated rejections are a definition
+-- of what the project is NOT, and that negative space is reasoning input: it is
+-- the difference between "no" and "no, because we decided X".
+alter table feature add column if not exists reject_rationale text;
+
+do $$
+begin
+  alter table feature add constraint feature_reject_reason_check
+    check (reject_reason is null or reject_reason in ('wrong_goal','not_wanted','duplicate','unclear','superseded'));
+exception when duplicate_object then null;
+end $$;
+
+create index if not exists feature_proposal_idx on feature (proposal_id, status);
+create index if not exists feature_rejected_idx on feature (reject_reason) where status = 'dropped';
+
+
+-- A rejection means two different things and conflating them buries good work.
+-- "Not for this goal" is a routing error: the feature is wanted, it was filed
+-- in the wrong place. "Not wanted" is a decision about the project. Only the
+-- second should suppress the candidate from ever being derived again -- treating
+-- a mis-file as a refusal permanently hides a feature nobody actually declined.
+alter table proposal_item add column if not exists reject_reason text;
+alter table proposal_item add column if not exists reroute_goal  text;
+
+do $$
+begin
+  alter table proposal_item add constraint proposal_item_reject_reason_check
+    check (reject_reason is null or reject_reason in ('wrong_goal','not_wanted','duplicate','unclear'));
+exception when duplicate_object then null;
+end $$;
+
 
 create index if not exists feature_title_trgm_idx on feature using gin (title gin_trgm_ops);
 
