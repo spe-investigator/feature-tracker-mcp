@@ -5,6 +5,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
+import * as scan from "./scan.js";
 import * as store from "./store.js";
 
 const server = new McpServer({ name: "feature-tracker", version: "0.1.0" });
@@ -412,6 +413,33 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await manage.parityGaps(ctx, a.category)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"parity_scan",
+	{
+		description:
+			"Run the cheap probe for one dimension across every feature and record the result. " +
+			"parity_gaps only reads; this is what makes the states real. A probe decides where to " +
+			"spend effort and is not itself the fix, so it is deliberately narrow: it records what " +
+			"was checked in each row's detail, because 'the id is not mentioned' must never be " +
+			"mistaken for 'the work is not done'. Probes exist for documentation and code; the " +
+			"others need a real check — a build, an applied migration — rather than a reference search.",
+		inputSchema: {
+			dimension: z.enum(["documentation", "code"]),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await scan.scanDimension(ctx, a.dimension, a.actor)),
+			);
 		} catch (e) {
 			return fail(e);
 		}
