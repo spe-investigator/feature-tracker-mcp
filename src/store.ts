@@ -20,7 +20,7 @@ export async function contextFor(cwd: string): Promise<Ctx> {
 	return { pool: db.pool, git, slug, ozDir: db.ozDir, port: db.port };
 }
 
-/** Category names become id prefixes: "DIP" -> DIP, "opening gap" -> OG. */
+/** Goal names become id prefixes: "DIP" -> DIP, "opening gap" -> OG. */
 function derivePrefix(name: string): string {
 	const cleaned = name.trim();
 	if (/^[A-Za-z0-9]{1,6}$/.test(cleaned)) return cleaned.toUpperCase();
@@ -33,13 +33,13 @@ function derivePrefix(name: string): string {
 	return (initials || cleaned.replace(/[^A-Za-z0-9]/g, "")).slice(0, 6).toUpperCase();
 }
 
-/** Categories are created as features are logged, never configured up front. */
-async function ensureCategory(
+/** Goals are created as features are logged, never configured up front. */
+async function ensureGoal(
 	client: pg.PoolClient,
 	name: string,
 ): Promise<{ id: number; prefix: string; created: boolean }> {
 	const found = await client.query<{ id: number; prefix: string }>(
-		"select id, prefix from category where name = $1",
+		"select id, prefix from goal where name = $1",
 		[name],
 	);
 	if (found.rowCount) return { ...found.rows[0], created: false };
@@ -47,13 +47,13 @@ async function ensureCategory(
 	let prefix = derivePrefix(name);
 	// Prefixes are unique; disambiguate rather than fail.
 	for (let n = 2; ; n++) {
-		const clash = await client.query("select 1 from category where prefix = $1", [prefix]);
+		const clash = await client.query("select 1 from goal where prefix = $1", [prefix]);
 		if (clash.rowCount === 0) break;
 		prefix = `${derivePrefix(name).slice(0, 4)}${n}`;
 	}
 
 	const created = await client.query<{ id: number; prefix: string }>(
-		"insert into category (name, prefix) values ($1, $2) returning id, prefix",
+		"insert into goal (name, prefix) values ($1, $2) returning id, prefix",
 		[name, prefix],
 	);
 	return { ...created.rows[0], created: true };
@@ -84,7 +84,7 @@ async function record(
 }
 
 export interface ProposeInput {
-	category: string;
+	goal: string;
 	title: string;
 	body?: string;
 	kind?: string;
@@ -133,7 +133,7 @@ export async function findSimilar(
 /**
  * Allocates an id and stores the feature in one transaction.
  *
- * The counter lives in the category row and is incremented inside the
+ * The counter lives in the goal row and is incremented inside the
  * transaction, so two sessions proposing at the same moment cannot both take
  * the same number -- the failure that produces duplicate migration numbers when
  * the next id is read from a file instead.
@@ -151,29 +151,29 @@ export async function propose(ctx: Ctx, input: ProposeInput) {
 	const client = await ctx.pool.connect();
 	try {
 		await client.query("begin");
-		const category = await ensureCategory(client, input.category);
+		const goal = await ensureGoal(client, input.goal);
 
 		const seqRow = await client.query<{ seq: number }>(
-			"update category set next_seq = next_seq + 1 where id = $1 returning next_seq - 1 as seq",
-			[category.id],
+			"update goal set next_seq = next_seq + 1 where id = $1 returning next_seq - 1 as seq",
+			[goal.id],
 		);
 		const seq = seqRow.rows[0].seq;
-		const id = `${category.prefix}-${seq}`;
+		const id = `${goal.prefix}-${seq}`;
 
 		await client.query(
-			`insert into feature (id, category_id, seq, title, body, kind, priority)
+			`insert into feature (id, goal_id, seq, title, body, kind, priority)
 			 values ($1,$2,$3,$4,$5,coalesce($6,'feature'),coalesce($7,100))`,
-			[id, category.id, seq, input.title, input.body ?? null, input.kind ?? null, input.priority ?? null],
+			[id, goal.id, seq, input.title, input.body ?? null, input.kind ?? null, input.priority ?? null],
 		);
 
 		await record(client, ctx, id, "proposed", input.actor ?? "unknown", {
 			title: input.title,
 			kind: input.kind ?? "feature",
-			category: input.category,
+			goal: input.goal,
 		});
 
 		await client.query("commit");
-		return { id, category: input.category, categoryCreated: category.created, recorded: true as const };
+		return { id, goal: input.goal, categoryCreated: goal.created, recorded: true as const };
 	} catch (error) {
 		await client.query("rollback").catch(() => undefined);
 		throw error;
@@ -187,7 +187,7 @@ export async function propose(ctx: Ctx, input: ProposeInput) {
  *
  * Ids like DIP-16 and GLG-1 are cited in commit messages and worktree names, so
  * importing an existing tracker must preserve them. Allocating fresh ones would
- * orphan every commit that names one. The category counter is then advanced
+ * orphan every commit that names one. The goal counter is then advanced
  * past the highest imported number, so ids handed out later cannot collide with
  * ids already in use.
  */
@@ -208,18 +208,18 @@ export async function importFeature(
 	try {
 		await client.query("begin");
 		await client.query(
-			`insert into category (name, prefix) values ($1, $2)
+			`insert into goal (name, prefix) values ($1, $2)
 			 on conflict (name) do nothing`,
 			[input.categoryName, input.prefix],
 		);
 		const cat = await client.query<{ id: number }>(
-			"select id from category where name = $1",
+			"select id from goal where name = $1",
 			[input.categoryName],
 		);
 		const categoryId = cat.rows[0].id;
 
 		await client.query(
-			`insert into feature (id, category_id, seq, title, body, kind, status)
+			`insert into feature (id, goal_id, seq, title, body, kind, status)
 			 values ($1,$2,$3,$4,$5,coalesce($6,'feature'),$7)
 			 on conflict (id) do update set
 			   title = excluded.title, body = excluded.body, status = excluded.status`,
@@ -227,7 +227,7 @@ export async function importFeature(
 		);
 
 		await client.query(
-			"update category set next_seq = greatest(next_seq, $2) where id = $1",
+			"update goal set next_seq = greatest(next_seq, $2) where id = $1",
 			[categoryId, input.seq + 1],
 		);
 
@@ -246,18 +246,18 @@ export async function importFeature(
 
 export async function list(
 	ctx: Ctx,
-	filter: { status?: string; category?: string; kind?: string; limit?: number },
+	filter: { status?: string; goal?: string; kind?: string; limit?: number },
 ) {
 	const rows = await ctx.pool.query(
-		`select f.id, c.name as category, f.title, f.kind, f.status, f.priority,
+		`select f.id, c.name as goal, f.title, f.kind, f.status, f.priority,
 		        f.updated_at
-		   from feature f join category c on c.id = f.category_id
+		   from feature f join goal c on c.id = f.goal_id
 		  where ($1::text is null or f.status = $1)
 		    and ($2::text is null or c.name = $2)
 		    and ($3::text is null or f.kind = $3)
 		  order by f.priority asc, f.id asc
 		  limit coalesce($4, 200)`,
-		[filter.status ?? null, filter.category ?? null, filter.kind ?? null, filter.limit ?? null],
+		[filter.status ?? null, filter.goal ?? null, filter.kind ?? null, filter.limit ?? null],
 	);
 	return rows.rows;
 }
@@ -265,7 +265,7 @@ export async function list(
 export async function update(
 	ctx: Ctx,
 	id: string,
-	patch: { status?: string; title?: string; body?: string; priority?: number; note?: string; actor?: string },
+	patch: { status?: string; title?: string; body?: string; priority?: number; acceptance?: string; note?: string; actor?: string },
 ) {
 	const client = await ctx.pool.connect();
 	try {
@@ -279,9 +279,10 @@ export async function update(
 			   title    = coalesce($3, title),
 			   body     = coalesce($4, body),
 			   priority = coalesce($5, priority),
+			   acceptance = coalesce($6, acceptance),
 			   updated_at = now()
 			 where id = $1`,
-			[id, patch.status ?? null, patch.title ?? null, patch.body ?? null, patch.priority ?? null],
+			[id, patch.status ?? null, patch.title ?? null, patch.body ?? null, patch.priority ?? null, patch.acceptance ?? null],
 		);
 
 		await record(client, ctx, id, patch.status ? "status_change" : "edited", patch.actor ?? "unknown", {
@@ -356,10 +357,10 @@ export async function summary(ctx: Ctx) {
 	);
 	const byCategory = await ctx.pool.query(
 		// count(f.id), not count(*): over a LEFT JOIN the latter counts the
-		// unmatched category row itself, so an empty category reports one item.
+		// unmatched goal row itself, so an empty goal reports one item.
 		`select c.name, count(f.id)::int as n,
 		        count(f.id) filter (where f.status = 'done')::int as done
-		   from category c left join feature f on f.category_id = c.id
+		   from goal c left join feature f on f.goal_id = c.id
 		  group by c.name order by c.name`,
 	);
 	const gates = await ctx.pool.query(
@@ -382,4 +383,77 @@ export async function summary(ctx: Ctx) {
 		by_status: byStatus.rows,
 		by_category: byCategory.rows,
 	};
+}
+
+
+export interface CheckpointItem {
+	goal: string;
+	title: string;
+	body?: string;
+	kind?: string;
+	priority?: number;
+	acceptance?: string;
+}
+
+/**
+ * Records everything agreed in one design session, in one transaction.
+ *
+ * A design conversation produces features, risks, data sources and decisions
+ * together, and they only make sense together. Recording them one call at a
+ * time means a failure halfway leaves a half-captured design, and nothing
+ * afterwards can tell which rows came from that sitting. The checkpoint id is
+ * the grouping, so the batch is recoverable as a unit.
+ *
+ * Duplicates are reported rather than silently skipped or forced: the caller
+ * agreed to these items, so being told "three of your fourteen already exist"
+ * is information, not an error.
+ */
+export async function checkpoint(
+	ctx: Ctx,
+	items: CheckpointItem[],
+	opts: { goal?: string; note?: string; actor?: string } = {},
+) {
+	const client = await ctx.pool.connect();
+	const recorded: { id: string; title: string; kind: string }[] = [];
+	const duplicates: { title: string; existing: string }[] = [];
+	try {
+		await client.query("begin");
+		const cp = await client.query<{ id: string }>(
+			"insert into checkpoint (goal, note, actor, git_commit) values ($1,$2,$3,$4) returning id",
+			[opts.goal ?? null, opts.note ?? null, opts.actor ?? "unknown", ctx.git.commit],
+		);
+		const checkpointId = cp.rows[0].id;
+
+		for (const item of items) {
+			const similar = await findSimilar(ctx, item.title);
+			if (similar.length) {
+				duplicates.push({ title: item.title, existing: similar[0].id });
+				continue;
+			}
+			const g = await ensureGoal(client, item.goal);
+			const seqRow = await client.query<{ seq: number }>(
+				"update goal set next_seq = next_seq + 1 where id = $1 returning next_seq - 1 as seq",
+				[g.id],
+			);
+			const seq = seqRow.rows[0].seq;
+			const id = `${g.prefix}-${seq}`;
+			await client.query(
+				`insert into feature (id, goal_id, seq, title, body, kind, priority, acceptance, checkpoint_id)
+				 values ($1,$2,$3,$4,$5,coalesce($6,'feature'),coalesce($7,100),$8,$9)`,
+				[id, g.id, seq, item.title, item.body ?? null, item.kind ?? null, item.priority ?? null, item.acceptance ?? null, checkpointId],
+			);
+			await record(client, ctx, id, "checkpoint", opts.actor ?? "unknown", {
+				checkpoint: checkpointId,
+				kind: item.kind ?? "feature",
+			});
+			recorded.push({ id, title: item.title, kind: item.kind ?? "feature" });
+		}
+		await client.query("commit");
+		return { checkpoint: checkpointId, recorded, duplicates, counts: { recorded: recorded.length, duplicates: duplicates.length } };
+	} catch (error) {
+		await client.query("rollback").catch(() => undefined);
+		throw error;
+	} finally {
+		client.release();
+	}
 }

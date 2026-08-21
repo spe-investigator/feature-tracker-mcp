@@ -4,52 +4,52 @@ import type { Ctx } from "./store.js";
  * Operations the first tool set left to raw SQL.
  *
  * Every one of these was performed by hand against the database while setting
- * the tracker up -- dependencies linked, parity seeded, categories tidied. That
+ * the tracker up -- dependencies linked, parity seeded, goals tidied. That
  * is the signal they belong in the tool surface: work done outside the tools is
  * work with no audit trail and no way for a session to repeat it.
  */
 
-export async function listCategories(ctx: Ctx) {
+export async function listGoals(ctx: Ctx) {
 	const rows = await ctx.pool.query(
 		`select c.name, c.prefix, c.priority, c.max_parallel, c.next_seq,
 		        count(f.id)::int as items,
 		        count(f.id) filter (where f.status = 'done')::int as done,
 		        count(f.id) filter (where f.status = 'in_progress')::int as in_progress
-		   from category c left join feature f on f.category_id = c.id
+		   from goal c left join feature f on f.goal_id = c.id
 		  group by c.name, c.prefix, c.priority, c.max_parallel, c.next_seq
 		  order by c.priority asc, c.name asc`,
 	);
 	return rows.rows;
 }
 
-export async function setCategory(
+export async function setGoal(
 	ctx: Ctx,
 	name: string,
 	patch: { priority?: number; maxParallel?: number },
 ) {
 	const row = await ctx.pool.query(
-		`update category set
+		`update goal set
 		   priority     = coalesce($2, priority),
 		   max_parallel = coalesce($3, max_parallel)
 		 where name = $1
 		 returning name, prefix, priority, max_parallel`,
 		[name, patch.priority ?? null, patch.maxParallel ?? null],
 	);
-	if (row.rowCount === 0) throw new Error(`No such category: ${name}`);
+	if (row.rowCount === 0) throw new Error(`No such goal: ${name}`);
 	return row.rows[0];
 }
 
-/** Empty categories are clutter; ones with work must never be removed silently. */
-export async function pruneCategories(ctx: Ctx, apply: boolean) {
+/** Empty goals are clutter; ones with work must never be removed silently. */
+export async function pruneGoals(ctx: Ctx, apply: boolean) {
 	const empty = await ctx.pool.query<{ name: string }>(
-		`select c.name from category c
-		  left join feature f on f.category_id = c.id
+		`select c.name from goal c
+		  left join feature f on f.goal_id = c.id
 		  where c.name <> 'Miscellaneous'
 		  group by c.name having count(f.id) = 0`,
 	);
 	const names = empty.rows.map((r) => r.name);
 	if (apply && names.length) {
-		await ctx.pool.query("delete from category where name = any($1)", [names]);
+		await ctx.pool.query("delete from goal where name = any($1)", [names]);
 	}
 	return { empty: names, removed: apply ? names.length : 0 };
 }
@@ -83,11 +83,11 @@ export async function unlink(ctx: Ctx, featureId: string, dependsOnId: string) {
  * Priority order is meaningless without this -- the top item by priority may be
  * blocked, and handing it to a worker wastes the worker.
  */
-export async function ready(ctx: Ctx, category?: string, limit = 20) {
+export async function ready(ctx: Ctx, goal?: string, limit = 20) {
 	const rows = await ctx.pool.query(
-		`select f.id, c.name as category, f.title, f.status, f.priority
+		`select f.id, c.name as goal, f.title, f.status, f.priority
 		   from feature f
-		   join category c on c.id = f.category_id
+		   join goal c on c.id = f.goal_id
 		  where f.status in ('proposed','agreed')
 		    and ($1::text is null or c.name = $1)
 		    and not exists (
@@ -97,25 +97,25 @@ export async function ready(ctx: Ctx, category?: string, limit = 20) {
 		    )
 		  order by c.priority asc, f.priority asc, f.id asc
 		  limit $2`,
-		[category ?? null, limit],
+		[goal ?? null, limit],
 	);
 	return rows.rows;
 }
 
 /** The mirror of ready(): what is blocked, and by what. */
-export async function blocked(ctx: Ctx, category?: string) {
+export async function blocked(ctx: Ctx, goal?: string) {
 	const rows = await ctx.pool.query(
-		`select f.id, c.name as category, f.title,
+		`select f.id, c.name as goal, f.title,
 		        array_agg(d.depends_on_id order by d.depends_on_id) as waiting_on
 		   from feature f
-		   join category c on c.id = f.category_id
+		   join goal c on c.id = f.goal_id
 		   join feature_dependency d on d.feature_id = f.id
 		   join feature p on p.id = d.depends_on_id and p.status <> 'done'
 		  where f.status <> 'done'
 		    and ($1::text is null or c.name = $1)
 		  group by f.id, c.name, f.title
 		  order by c.name, f.id`,
-		[category ?? null],
+		[goal ?? null],
 	);
 	return rows.rows;
 }
@@ -141,7 +141,7 @@ export async function setParity(
 }
 
 /** Where coverage is missing, by dimension — the cheap probe's target list. */
-export async function parityGaps(ctx: Ctx, category?: string) {
+export async function parityGaps(ctx: Ctx, goal?: string) {
 	const rows = await ctx.pool.query(
 		`select p.dimension,
 		        count(*) filter (where p.state = 'unknown')::int   as unknown,
@@ -150,11 +150,11 @@ export async function parityGaps(ctx: Ctx, category?: string) {
 		        count(*) filter (where p.state = 'satisfied')::int as satisfied
 		   from feature_parity p
 		   join feature f on f.id = p.feature_id
-		   join category c on c.id = f.category_id
+		   join goal c on c.id = f.goal_id
 		   join parity_dimension d on d.name = p.dimension and d.active
 		  where ($1::text is null or c.name = $1)
 		  group by p.dimension, d.ord order by d.ord`,
-		[category ?? null],
+		[goal ?? null],
 	);
 	return rows.rows;
 }

@@ -18,11 +18,34 @@ const { Pool } = pg;
  * through, and several sessions write concurrently.
  */
 const DDL = `
+
+-- ------------------------------------------------------- rename: category -> goal
+-- A grouping of features is a goal being pursued, not a filing category. The
+-- rename is data-preserving and runs once; the guards make it safe to re-run.
+do $$
+begin
+  if exists (select 1 from information_schema.tables
+              where table_schema='public' and table_name='category')
+     and not exists (select 1 from information_schema.tables
+              where table_schema='public' and table_name='goal') then
+    alter table category rename to goal;
+  end if;
+
+  if exists (select 1 from information_schema.columns
+              where table_schema='public' and table_name='feature' and column_name='category_id') then
+    alter table feature rename column category_id to goal_id;
+  end if;
+
+  if exists (select 1 from information_schema.columns
+              where table_schema='public' and table_name='worker' and column_name='category') then
+    alter table worker rename column category to goal;
+  end if;
+end $$;
 -- Trigram similarity backs duplicate detection on propose. Two sessions
 -- independently noticing the same missing constraint is the normal case, not
 -- the edge case, so this is load-bearing rather than a nicety.
 create extension if not exists pg_trgm;
-create table if not exists category (
+create table if not exists goal (
   id          serial primary key,
   name        text not null unique,
   prefix      text not null unique,
@@ -32,18 +55,18 @@ create table if not exists category (
 
 create table if not exists feature (
   id          text primary key,
-  category_id int  not null references category(id),
+  goal_id     int  not null references goal(id),
   seq         int  not null,
   title       text not null,
   body        text,
   kind        text not null default 'feature'
-                check (kind in ('feature','guardrail','schema','risk','mitigation')),
+                check (kind in ('feature','guardrail','schema','risk','mitigation','data_source','decision')),
   status      text not null default 'proposed'
                 check (status in ('proposed','agreed','in_progress','done','dropped')),
   priority    int  not null default 100,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
-  unique (category_id, seq)
+  unique (goal_id, seq)
 );
 
 create table if not exists feature_event (
@@ -132,7 +155,7 @@ create table if not exists feature_dependency (
 -- ------------------------------------------------------------- workers
 create table if not exists worker (
   name          text primary key,
-  category      text,
+  goal          text,
   session_id    text,
   worktree      text,
   status        text not null default 'running'
@@ -186,16 +209,16 @@ insert into setting (key, value) values
   ('stale_after_minutes', '5')
 on conflict (key) do nothing;
 
--- Every feature must belong to a category, or nobody picks it up.
-insert into category (name, prefix) values ('Miscellaneous', 'MISC')
+-- Every feature must belong to a goal, or nobody picks it up.
+insert into goal (name, prefix) values ('Miscellaneous', 'MISC')
 on conflict (name) do nothing;
 
 alter table parity_dimension add column if not exists active boolean not null default true;
 -- Screens are deprioritised for now: no surface work is in flight.
 update parity_dimension set active = false where name = 'screens';
 
-alter table category add column if not exists priority int not null default 100;
-alter table category add column if not exists max_parallel int not null default 1;
+alter table goal add column if not exists priority int not null default 100;
+alter table goal add column if not exists max_parallel int not null default 1;
 
 alter table feature add column if not exists acceptance text;
 alter table feature add column if not exists closed_commit text;
@@ -203,6 +226,67 @@ alter table feature add column if not exists closed_commit text;
 create index if not exists claim_lease_idx on claim (lease_until) where released_at is null;
 create index if not exists worker_heartbeat_idx on worker (heartbeat_at);
 create index if not exists feature_parity_gap_idx on feature_parity (dimension, state);
+
+-- ----------------------------------------------------------------- studies
+-- A study is not a feature. It has no acceptance criteria, its deliverable is
+-- a document and a recommendation, and it may conclude "do not build this" --
+-- a successful outcome that a feature tracker would record as failure.
+--
+-- The valuable part is the outcome links: a study's real product is usually
+-- "this created four features and killed two", and without recording that, the
+-- provenance is lost the moment the conversation scrolls away.
+create sequence if not exists study_seq;
+
+create table if not exists study (
+  id             text primary key default ('STUDY-' || nextval('study_seq')),
+  question       text not null,
+  context        text,
+  status         text not null default 'open'
+                   check (status in ('open','in_progress','concluded','abandoned')),
+  recommendation text,
+  document_path  text,
+  opened_at      timestamptz not null default now(),
+  concluded_at   timestamptz,
+  opened_by      text,
+  concluded_by   text,
+  git_commit     text,
+  cwd            text
+);
+
+create table if not exists study_outcome (
+  study_id   text not null references study(id) on delete cascade,
+  feature_id text not null references feature(id) on delete cascade,
+  relation   text not null check (relation in ('spawned','killed','informed')),
+  note       text,
+  primary key (study_id, feature_id)
+);
+
+create index if not exists study_status_idx on study (status, opened_at);
+
+-- A design session's checkpoint: everything agreed in one sitting, recorded
+-- together so the batch is recoverable as a unit rather than as scattered rows.
+create table if not exists checkpoint (
+  id         bigserial primary key,
+  goal       text,
+  note       text,
+  at         timestamptz not null default now(),
+  actor      text,
+  git_commit text
+);
+
+alter table feature add column if not exists checkpoint_id bigint references checkpoint(id);
+
+do $$
+begin
+  if exists (select 1 from information_schema.constraint_column_usage
+              where table_name='feature' and constraint_name='feature_kind_check') then
+    alter table feature drop constraint feature_kind_check;
+  end if;
+  alter table feature add constraint feature_kind_check
+    check (kind in ('feature','guardrail','schema','risk','mitigation','data_source','decision'));
+exception when others then null;
+end $$;
+
 `;
 
 export interface ProjectDb {

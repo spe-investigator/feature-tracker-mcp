@@ -86,18 +86,18 @@ export async function release(ctx: Ctx, featureId: string, worker: string) {
 export async function heartbeat(
 	ctx: Ctx,
 	worker: string,
-	opts: { category?: string; sessionId?: string; worktree?: string } = {},
+	opts: { goal?: string; sessionId?: string; worktree?: string } = {},
 ) {
 	await ctx.pool.query(
-		`insert into worker (name, category, session_id, worktree, heartbeat_at)
+		`insert into worker (name, goal, session_id, worktree, heartbeat_at)
 		 values ($1,$2,$3,$4, now())
 		 on conflict (name) do update set
 		   heartbeat_at = now(),
-		   category   = coalesce(excluded.category, worker.category),
+		   goal   = coalesce(excluded.goal, worker.goal),
 		   session_id = coalesce(excluded.session_id, worker.session_id),
 		   worktree   = coalesce(excluded.worktree, worker.worktree),
 		   status = case when worker.status = 'dead' then 'running' else worker.status end`,
-		[worker, opts.category ?? null, opts.sessionId ?? null, opts.worktree ?? null],
+		[worker, opts.goal ?? null, opts.sessionId ?? null, opts.worktree ?? null],
 	);
 	const minutes = await setting(ctx, "lease_minutes", 20);
 	await ctx.pool.query(
@@ -111,7 +111,7 @@ export async function heartbeat(
 export async function workers(ctx: Ctx) {
 	const stale = await setting(ctx, "stale_after_minutes", 5);
 	const rows = await ctx.pool.query(
-		`select w.name, w.category, w.worktree, w.status,
+		`select w.name, w.goal, w.worktree, w.status,
 		        w.heartbeat_at,
 		        (now() - w.heartbeat_at) > ($1 || ' minutes')::interval as stale,
 		        round(extract(epoch from (now() - w.heartbeat_at))/60.0, 1)::float8 as idle_minutes,
@@ -143,14 +143,14 @@ export async function directive(
  * Broadcast rather than addressed, so a worker that starts after a stop was
  * issued still sees it -- the case a point-to-point message silently misses.
  */
-export async function pendingDirectives(ctx: Ctx, worker: string, category?: string) {
+export async function pendingDirectives(ctx: Ctx, worker: string, goal?: string) {
 	const rows = await ctx.pool.query(
 		`select d.id, d.kind, d.scope, d.note, d.issued_at
 		   from directive d
 		  where not exists (select 1 from directive_ack a where a.directive_id = d.id and a.worker = $1)
 		    and (d.scope is null or d.scope = $2)
 		  order by d.issued_at asc`,
-		[worker, category ?? null],
+		[worker, goal ?? null],
 	);
 	return rows.rows;
 }

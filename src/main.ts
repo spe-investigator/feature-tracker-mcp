@@ -7,6 +7,7 @@ import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
 import * as store from "./store.js";
+import * as study from "./study.js";
 import * as work from "./worker.js";
 
 const server = new McpServer({ name: "feature-tracker", version: "0.1.0" });
@@ -43,15 +44,15 @@ server.registerTool(
 	{
 		description:
 			"Record a feature, guardrail, schema change, risk or mitigation so it is not lost. " +
-			"The category is created if it does not exist, and the id is allocated atomically by the " +
+			"The goal is created if it does not exist, and the id is allocated atomically by the " +
 			"database, so concurrent sessions cannot collide on a number. Only record what would " +
 			"otherwise be lost, is actionable, and is not already tracked -- check feature_list first.",
 		inputSchema: {
-			category: z.string().describe("Grouping, e.g. 'DIP'. Created on first use; becomes the id prefix."),
+			goal: z.string().describe("Grouping, e.g. 'DIP'. Created on first use; becomes the id prefix."),
 			title: z.string().describe("One line, specific enough to act on."),
 			body: z.string().optional().describe("Why it is needed and what done looks like."),
 			kind: z
-				.enum(["feature", "guardrail", "schema", "risk", "mitigation"])
+				.enum(["feature", "guardrail", "schema", "risk", "mitigation", "data_source", "decision"])
 				.optional()
 				.describe("Defaults to feature."),
 			priority: z.number().int().optional().describe("Lower runs first. Defaults to 100."),
@@ -83,8 +84,8 @@ server.registerTool(
 			"List tracked items, lowest priority number first. Use before proposing, to avoid duplicates.",
 		inputSchema: {
 			status: z.enum(["proposed", "agreed", "in_progress", "done", "dropped"]).optional(),
-			category: z.string().optional(),
-			kind: z.enum(["feature", "guardrail", "schema", "risk", "mitigation"]).optional(),
+			goal: z.string().optional(),
+			kind: z.enum(["feature", "guardrail", "schema", "risk", "mitigation", "data_source", "decision"]).optional(),
 			limit: z.number().int().positive().optional(),
 			cwd: CWD,
 		},
@@ -110,6 +111,7 @@ server.registerTool(
 			title: z.string().optional(),
 			body: z.string().optional(),
 			priority: z.number().int().optional(),
+			acceptance: z.string().optional().describe("What done looks like, concretely enough to test."),
 			note: z.string().optional().describe("Why it changed."),
 			actor: z.string().optional(),
 			cwd: CWD,
@@ -217,7 +219,7 @@ server.registerTool(
 	"tracker_status",
 	{
 		description:
-			"Counts by status and category, pending gates, and which database and tree were read. " +
+			"Counts by status and goal, pending gates, and which database and tree were read. " +
 			"Progress is two numbers -- done and tracked -- never a ratio: the denominator growing " +
 			"means real work was found, and a percentage would report that as regression.",
 		inputSchema: { cwd: CWD },
@@ -232,17 +234,17 @@ server.registerTool(
 );
 
 server.registerTool(
-	"category_list",
+	"goal_list",
 	{
 		description:
 			"Categories with their priority, parallelism cap, and item counts. Every feature must " +
 			"belong to one — an uncategorised item is one nobody picks up. Check here before " +
-			"proposing, so a near-duplicate category is not created alongside an existing one.",
+			"proposing, so a near-duplicate goal is not created alongside an existing one.",
 		inputSchema: { cwd: CWD },
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.listCategories(ctx)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.listGoals(ctx)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -250,11 +252,11 @@ server.registerTool(
 );
 
 server.registerTool(
-	"category_set",
+	"goal_set",
 	{
 		description:
-			"Set a category's priority and how many of its features may be worked at once. " +
-			"Parallelism is capped per category rather than by token budget: the limit that matters " +
+			"Set a goal's priority and how many of its features may be worked at once. " +
+			"Parallelism is capped per goal rather than by token budget: the limit that matters " +
 			"is how many things are changing simultaneously.",
 		inputSchema: {
 			name: z.string(),
@@ -266,7 +268,7 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) =>
-				result(await manage.setCategory(ctx, a.name, { priority: a.priority, maxParallel: a.max_parallel })),
+				result(await manage.setGoal(ctx, a.name, { priority: a.priority, maxParallel: a.max_parallel })),
 			);
 		} catch (e) {
 			return fail(e);
@@ -275,11 +277,11 @@ server.registerTool(
 );
 
 server.registerTool(
-	"category_prune",
+	"goal_prune",
 	{
 		description:
 			"List categories holding no features, and optionally remove them. Defaults to a dry run: " +
-			"a category with work is never removed, and Miscellaneous is always kept.",
+			"a goal with work is never removed, and Miscellaneous is always kept.",
 		inputSchema: {
 			apply: z.boolean().optional().describe("Omit for a dry run."),
 			cwd: CWD,
@@ -287,7 +289,7 @@ server.registerTool(
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.pruneCategories(ctx, a.apply ?? false)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.pruneGoals(ctx, a.apply ?? false)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -336,16 +338,16 @@ server.registerTool(
 	{
 		description:
 			"What can be worked right now: not done, and nothing it depends on is outstanding, in " +
-			"category-priority then feature-priority order. This is what a worker should pull from.",
+			"goal-priority then feature-priority order. This is what a worker should pull from.",
 		inputSchema: {
-			category: z.string().optional(),
+			goal: z.string().optional(),
 			limit: z.number().int().positive().optional(),
 			cwd: CWD,
 		},
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.ready(ctx, a.category, a.limit)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.ready(ctx, a.goal, a.limit)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -356,11 +358,11 @@ server.registerTool(
 	"feature_blocked",
 	{
 		description: "What is waiting, and on what. The mirror of feature_ready.",
-		inputSchema: { category: z.string().optional(), cwd: CWD },
+		inputSchema: { goal: z.string().optional(), cwd: CWD },
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.blocked(ctx, a.category)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.blocked(ctx, a.goal)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -409,11 +411,11 @@ server.registerTool(
 		description:
 			"Coverage by dimension: how many features are unknown, missing, partial or satisfied. " +
 			"The cheap probe's target list — it decides where to spend effort, and is not itself the fix.",
-		inputSchema: { category: z.string().optional(), cwd: CWD },
+		inputSchema: { goal: z.string().optional(), cwd: CWD },
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.parityGaps(ctx, a.category)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.parityGaps(ctx, a.goal)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -497,7 +499,7 @@ server.registerTool(
 			"Call this every few minutes while working.",
 		inputSchema: {
 			worker: z.string(),
-			category: z.string().optional(),
+			goal: z.string().optional(),
 			session_id: z.string().optional(),
 			worktree: z.string().optional(),
 			cwd: CWD,
@@ -508,7 +510,7 @@ server.registerTool(
 			return await withCtx(a.cwd, async (ctx) =>
 				result(
 					await work.heartbeat(ctx, a.worker, {
-						category: a.category,
+						goal: a.goal,
 						sessionId: a.session_id,
 						worktree: a.worktree,
 					}),
@@ -543,7 +545,7 @@ server.registerTool(
 		description:
 			"Broadcast stop, pause, resume or rescan to every worker. Broadcast rather than addressed, " +
 			"so a worker that starts after the directive was issued still sees it — the case a " +
-			"point-to-point message silently misses. Scope it to a category, or omit for all.",
+			"point-to-point message silently misses. Scope it to a goal, or omit for all.",
 		inputSchema: {
 			kind: z.enum(["stop", "pause", "resume", "rescan"]),
 			scope: z.string().optional().describe("Category name, or omit for every worker."),
@@ -569,12 +571,12 @@ server.registerTool(
 		description:
 			"Directives this worker has not acknowledged. Poll between units of work and obey what comes " +
 			"back: stop means finish the current step and stop, pause means stop and wait for resume.",
-		inputSchema: { worker: z.string(), category: z.string().optional(), cwd: CWD },
+		inputSchema: { worker: z.string(), goal: z.string().optional(), cwd: CWD },
 	},
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) =>
-				result(await work.pendingDirectives(ctx, a.worker, a.category)),
+				result(await work.pendingDirectives(ctx, a.worker, a.goal)),
 			);
 		} catch (e) {
 			return fail(e);
@@ -610,6 +612,196 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await work.standup(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_open",
+	{
+		description:
+			"Open an investigation whose deliverable is a document and a decision, not code. Use when a " +
+			"question needs real analysis before anything can sensibly be built — whether an effect is " +
+			"real, which of two designs survives contact with the data, whether something is worth doing " +
+			"at all. A study is NOT a feature: it has no acceptance criteria, and it may correctly " +
+			"conclude 'do not build this'.",
+		inputSchema: {
+			question: z.string().describe("The question, stated so it can actually be answered."),
+			context: z.string().optional().describe("What prompted it, and what decision waits on it."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await study.open(ctx, a)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_list",
+	{
+		description:
+			"Studies with what each spawned, killed or informed. Check before opening one — an " +
+			"already-answered question does not need answering twice.",
+		inputSchema: {
+			status: z.enum(["open", "in_progress", "concluded", "abandoned", "all"]).optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await study.list(ctx, a.status)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_show",
+	{
+		description: "One study and every feature it touched — the provenance view.",
+		inputSchema: { id: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await study.show(ctx, a.id)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_conclude",
+	{
+		description:
+			"Record a study's recommendation and the document it produced. 'Do not build this' is a " +
+			"successful conclusion, not a failure; so is 'abandoned' when the question stopped mattering. " +
+			"Link the features it spawned or killed with study_outcome before concluding.",
+		inputSchema: {
+			id: z.string(),
+			recommendation: z.string().describe("What to do, and why. State it even if the answer is 'do nothing'."),
+			document_path: z.string().optional().describe("The write-up, e.g. docs/price_lead_study.md"),
+			status: z.enum(["concluded", "abandoned"]).optional(),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await study.conclude(ctx, a.id, {
+						recommendation: a.recommendation,
+						documentPath: a.document_path,
+						status: a.status,
+						actor: a.actor,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_outcome",
+	{
+		description:
+			"Record that a study spawned, killed or informed a feature. 'killed' matters as much as " +
+			"'spawned': a study that closes work off is doing its job, and without the link the reason a " +
+			"feature was dropped disappears — leaving it to be re-proposed by someone who never saw the study.",
+		inputSchema: {
+			study_id: z.string(),
+			feature_id: z.string(),
+			relation: z.enum(["spawned", "killed", "informed"]),
+			note: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await study.outcome(ctx, a.study_id, a.feature_id, a.relation, a.note)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"study_status",
+	{
+		description: "Move a study between open, in_progress, concluded and abandoned.",
+		inputSchema: {
+			id: z.string(),
+			status: z.enum(["open", "in_progress", "concluded", "abandoned"]),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await study.setStatus(ctx, a.id, a.status)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"checkpoint",
+	{
+		description:
+			"Record everything agreed in one design session, in a single transaction. A design " +
+			"conversation produces features, risks, data sources and decisions together and they only " +
+			"make sense together; recording them one call at a time leaves a half-captured design if " +
+			"anything fails, and nothing afterwards can tell which rows came from that sitting. " +
+			"Duplicates are reported rather than skipped or forced — being told 'three of your fourteen " +
+			"already exist' is information the design session should see.",
+		inputSchema: {
+			items: z
+				.array(
+					z.object({
+						goal: z.string().describe("Which goal this belongs to. Created if new."),
+						title: z.string(),
+						body: z.string().optional(),
+						kind: z
+							.enum([
+								"feature",
+								"guardrail",
+								"schema",
+								"risk",
+								"mitigation",
+								"data_source",
+								"decision",
+							])
+							.optional(),
+						priority: z.number().int().optional(),
+						acceptance: z.string().optional().describe("What done looks like, concretely enough to test."),
+					}),
+				)
+				.min(1)
+				.describe("Everything the session agreed on — not just the features."),
+			goal: z.string().optional().describe("The goal the session was about, if it was about one."),
+			note: z.string().optional().describe("What the session concluded, in a sentence or two."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await store.checkpoint(ctx, a.items, { goal: a.goal, note: a.note, actor: a.actor })),
+			);
 		} catch (e) {
 			return fail(e);
 		}
