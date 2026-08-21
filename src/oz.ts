@@ -128,10 +128,13 @@ async function ensureDockerRunning(): Promise<void> {
 	if (await probe()) return;
 
 	if (process.platform === "win32") {
+		// join() rather than interpolated separators: a backslash in a template
+		// literal is an escape, so "\D" silently becomes "D" and the path is
+		// wrong without ever failing to compile.
 		const candidates = [
-			`${process.env.ProgramFiles ?? "C:\Program Files"}\Docker\Docker\Docker Desktop.exe`,
-			`${process.env.LOCALAPPDATA ?? ""}\Docker\Docker Desktop.exe`,
-		];
+			join(process.env.ProgramFiles ?? "C:\\Program Files", "Docker", "Docker", "Docker Desktop.exe"),
+			join(process.env.LOCALAPPDATA ?? "", "Docker", "Docker Desktop.exe"),
+		].filter((p) => p && !p.startsWith(join("", "Docker")));
 		for (const exe of candidates) {
 			const started = await run(
 				"powershell",

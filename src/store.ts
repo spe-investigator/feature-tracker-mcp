@@ -355,8 +355,10 @@ export async function summary(ctx: Ctx) {
 		"select status, count(*)::int as n from feature group by status",
 	);
 	const byCategory = await ctx.pool.query(
-		`select c.name, count(*)::int as n,
-		        count(*) filter (where f.status = 'done')::int as done
+		// count(f.id), not count(*): over a LEFT JOIN the latter counts the
+		// unmatched category row itself, so an empty category reports one item.
+		`select c.name, count(f.id)::int as n,
+		        count(f.id) filter (where f.status = 'done')::int as done
 		   from category c left join feature f on f.category_id = c.id
 		  group by c.name order by c.name`,
 	);

@@ -89,7 +89,10 @@ create index if not exists feature_title_trgm_idx on feature using gin (title gi
 create table if not exists parity_dimension (
   name        text primary key,
   ord         int  not null,
-  cheap_probe text
+  cheap_probe text,
+  -- Dimensions can be switched off without losing their definition or the
+  -- rows already recorded against them.
+  active      boolean not null default true
 );
 
 insert into parity_dimension (name, ord, cheap_probe) values
@@ -186,6 +189,10 @@ on conflict (key) do nothing;
 -- Every feature must belong to a category, or nobody picks it up.
 insert into category (name, prefix) values ('Miscellaneous', 'MISC')
 on conflict (name) do nothing;
+
+alter table parity_dimension add column if not exists active boolean not null default true;
+-- Screens are deprioritised for now: no surface work is in flight.
+update parity_dimension set active = false where name = 'screens';
 
 alter table category add column if not exists priority int not null default 100;
 alter table category add column if not exists max_parallel int not null default 1;
