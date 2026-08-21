@@ -160,6 +160,21 @@ server.registerTool(
 			question: z.string().describe("The decision, asked so it can be answered yes or no."),
 			context: z.string().optional().describe("What it unblocks, and what happens either way."),
 			cost_usd: z.number().optional().describe("For spend gates."),
+			goal: z.string().optional().describe("Which goal this blocks."),
+			blocks: z
+				.array(z.string())
+				.optional()
+				.describe("Feature ids stalled by this. Age plus what it blocks is what makes a gate urgent."),
+			options: z
+				.string()
+				.optional()
+				.describe("The alternatives, stated so they can be chosen between."),
+			recommendation: z
+				.string()
+				.optional()
+				.describe(
+					"What you would do, and why. A gate that only asks gets deferred; one that recommends can be answered in seconds.",
+				),
 			actor: z.string().optional(),
 			cwd: CWD,
 		},
@@ -1003,6 +1018,57 @@ server.registerTool(
 			return await withCtx(a.cwd, async (ctx) =>
 				result(await manage.reassign(ctx, a.id, a.goal, a.note, a.actor)),
 			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"gate_queue",
+	{
+		description:
+			"Every pending decision, oldest first, shaped to be answered in one sitting rather than as " +
+			"interruptions. Carries age, what each gate blocks, the options and the raiser's " +
+			"recommendation — a gate that only asks is a gate that gets deferred. Use this for the " +
+			"periodic question round; it records that each gate was put to the principal.",
+		inputSchema: {
+			goal: z.string().optional().describe("Limit to one goal's gates."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await store.gateQueue(ctx, a.goal)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"gate_decide_batch",
+	{
+		description:
+			"Answer several gates at once, after a question round. Each decision applies independently " +
+			"and is reported separately: answering nine of eleven is a normal outcome, and one bad id " +
+			"must not throw away eight good answers.",
+		inputSchema: {
+			answers: z
+				.array(
+					z.object({
+						id: z.number().int(),
+						decision: z.enum(["approved", "rejected"]),
+						note: z.string().optional().describe("The reasoning, which outlives the decision."),
+					}),
+				)
+				.min(1),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await store.decideGates(ctx, a.answers)));
 		} catch (e) {
 			return fail(e);
 		}

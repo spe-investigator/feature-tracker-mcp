@@ -314,22 +314,93 @@ export async function history(ctx: Ctx, id?: string, limit = 50) {
 
 export async function raiseGate(
 	ctx: Ctx,
-	input: { kind: string; question: string; context?: string; costUsd?: number; actor?: string },
+	input: {
+		kind: string;
+		question: string;
+		context?: string;
+		costUsd?: number;
+		actor?: string;
+		goal?: string;
+		blocks?: string[];
+		options?: string;
+		recommendation?: string;
+	},
 ) {
 	const row = await ctx.pool.query<{ id: string }>(
-		`insert into gate (kind, question, context, cost_usd, raised_by, git_commit, cwd)
-		 values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+		`insert into gate (kind, question, context, cost_usd, raised_by, goal, blocks, options, recommendation, git_commit, cwd)
+		 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
 		[
 			input.kind,
 			input.question,
 			input.context ?? null,
 			input.costUsd ?? null,
 			input.actor ?? "unknown",
+			input.goal ?? null,
+			input.blocks ?? null,
+			input.options ?? null,
+			input.recommendation ?? null,
 			ctx.git.commit,
 			ctx.git.root,
 		],
 	);
 	return { id: row.rows[0].id };
+}
+
+/**
+ * The pending gates, shaped for one sitting rather than one interruption.
+ *
+ * Ordered oldest first and carrying age, because a gate that has been open for
+ * days is blocking work that has been stalled for days -- and that is invisible
+ * from the question alone. asked_count records how many times it has been put
+ * to the principal without being answered: a question asked three times and
+ * still open is usually badly posed, not merely awkward.
+ */
+export async function gateQueue(ctx: Ctx, goal?: string) {
+	const rows = await ctx.pool.query(
+		`select g.id, g.kind, g.question, g.context, g.options, g.recommendation,
+		        g.cost_usd, g.goal, g.blocks, g.raised_by, g.raised_at, g.asked_count,
+		        round(extract(epoch from (now() - g.raised_at))/3600.0, 1)::float8 as age_hours,
+		        coalesce(array_length(g.blocks, 1), 0) as blocking
+		   from gate g
+		  where g.status = 'pending' and ($1::text is null or g.goal = $1)
+		  order by g.raised_at asc`,
+		[goal ?? null],
+	);
+	if (rows.rowCount) {
+		await ctx.pool.query(
+			"update gate set asked_count = asked_count + 1 where id = any($1)",
+			[rows.rows.map((r) => r.id)],
+		);
+	}
+	return {
+		pending: rows.rowCount ?? 0,
+		oldest_hours: rows.rows[0]?.age_hours ?? null,
+		gates: rows.rows,
+	};
+}
+
+/**
+ * Answers several gates at once.
+ *
+ * Each decision is applied independently and reported: answering nine of eleven
+ * is a normal and useful outcome, and failing the whole batch because one id was
+ * wrong would throw away eight good answers.
+ */
+export async function decideGates(
+	ctx: Ctx,
+	answers: { id: number; decision: "approved" | "rejected"; note?: string }[],
+) {
+	const decided: unknown[] = [];
+	const failed: { id: number; reason: string }[] = [];
+	for (const a of answers) {
+		try {
+			decided.push(await decideGate(ctx, a.id, a.decision, a.note));
+		} catch (error) {
+			failed.push({ id: a.id, reason: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	const remaining = await ctx.pool.query("select count(*)::int n from gate where status = 'pending'");
+	return { decided: decided.length, failed, still_pending: remaining.rows[0].n };
 }
 
 export async function listGates(ctx: Ctx, status = "pending") {

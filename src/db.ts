@@ -102,6 +102,20 @@ create table if not exists gate (
 create index if not exists feature_status_idx on feature (status, priority, id);
 create index if not exists feature_event_feature_idx on feature_event (feature_id, at desc);
 create index if not exists gate_status_idx on gate (status, raised_at);
+
+-- ------------------------------------------------------- gates as a Q&A queue
+-- Gates accumulate while agents work unattended and are answered in a sitting,
+-- not as interruptions. For that the question has to arrive with everything
+-- needed to answer it: what it blocks, what the options are, and what the
+-- raiser would do. A gate that only asks is a gate that gets deferred.
+alter table gate add column if not exists goal           text;
+alter table gate add column if not exists blocks         text[];
+alter table gate add column if not exists options        text;
+alter table gate add column if not exists recommendation text;
+alter table gate add column if not exists asked_count    int not null default 0;
+
+create index if not exists gate_pending_age_idx on gate (status, raised_at) where status = 'pending';
+
 create index if not exists feature_title_trgm_idx on feature using gin (title gin_trgm_ops);
 
 -- ---------------------------------------------------------------- parity

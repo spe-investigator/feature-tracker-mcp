@@ -19,6 +19,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz blocked [goal]` | What is waiting, and on what |
 | `/oz add [text]` | Record a feature, guardrail, schema change, risk or mitigation |
 | `/oz link <id> <depends-on>` | Record that one item waits for another |
+| `/oz questions` | **The question round** — every pending decision as Q&A, answered in one sitting |
 | `/oz gates` | Decisions awaiting the principal |
 | `/oz approve <id> [note]` / `/oz reject <id> [note]` | Decide a gate |
 | `/oz parity [goal]` | Coverage gaps by dimension |
@@ -146,7 +147,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 40 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 42 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -171,6 +172,7 @@ All 40 tools take an optional `cwd`. **Default to the session's own working dire
 | `study` | `study_open` → `study_design` (at consensus) → execute → `study_outcome` / `study_conclude` |
 | `workers` | `worker_list`, fed by `worker_heartbeat` |
 | `gates` | `gate_list` |
+| `questions` | `gate_queue` then `gate_decide_batch` |
 | `approve` / `reject` | `gate_decide` |
 
 ## Recording items — the bar
@@ -181,7 +183,23 @@ Every item needs a **goal** — it is how work gets picked up, and an unassigned
 
 Set `actor` to who is proposing: `claude`, `chat`, or `user`.
 
-## Gates
+## Gates — banked, then answered in a round
+
+Gates are how unattended work reaches you **without interrupting you**. An agent that hits a fork it cannot settle raises one and takes the next item; the question waits. `/oz questions` then presents everything pending as a Q&A you answer in one sitting — semi-daily is the intended cadence.
+
+**Raising a gate well is most of what makes the round fast.** Every gate should carry:
+
+| | |
+|---|---|
+| **What it blocks** | `blocks` — feature ids stalled by it. Age plus blast radius is what makes a gate urgent, and neither is visible from the question |
+| **Options** | Stated so they can be chosen between, not described in prose |
+| **Recommendation** | What the raiser would do, and why |
+
+**A gate that only asks is a gate that gets deferred.** One that arrives with options and a recommendation can be answered in seconds — which is the difference between a round that clears and one that grows.
+
+`gate_queue` orders oldest first and reports `age_hours` and `asked_count`. **A gate asked three times and still open is usually badly posed, not merely awkward** — rewrite it rather than asking a fourth time.
+
+Answer with `gate_decide_batch`. Decisions apply independently, so nine of eleven is a normal outcome and one bad id does not discard eight good answers. **Record the reasoning in `note`** — it outlives the decision, and the next person to ask the same question will find it.
 
 Raise a gate rather than deciding alone when the choice is **architectural**, an **install**, a **spend**, or **irreversible**. A gate is a question the principal answers; raising one is not an admission of confusion, it is the mechanism working.
 
