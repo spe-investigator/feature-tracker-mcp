@@ -115,6 +115,8 @@ Builds, copies the `/oz` skill and the agents into `~/.claude`, and registers th
 
 **The schema has no migrations.** All DDL lives in `src/db.ts` as idempotent statements applied on every connect, so a schema change ships with the code that needs it and lands the moment any session connects. The cost is that nothing records *when* a change landed, there is no down-migration, and anything destructive — dropping a column, narrowing a type — has no safe expression in this pattern and needs a real migration path first.
 
+**An objective is lifted once, not re-derived.** Goals carry `doc_ref` — the file and heading their objective came from — and `refined_commit`, the tree it was read at. Without the pointer a refine pass has to re-read the whole source document to locate each goal's section, once per goal, and afterwards nothing distinguishes an objective taken from the document from one invented where the document was thin.
+
 ## What is not built
 
 - **`/oz start` has never been executed.** The spawn line is documented but background spawning is untested here. Try `/oz task` on one goal first.

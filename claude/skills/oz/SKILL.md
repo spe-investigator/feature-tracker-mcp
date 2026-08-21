@@ -123,11 +123,15 @@ One call, one transaction, one grouping id — so the batch is recoverable as a 
 
 **`/oz refine goals`**
 
-1. `goal_unrefined` for the work list, `project_boundaries` for what is already ruled out
-2. Read each goal's own documentation — in this project every goal's preamble already states its objective, so drafting is derivation, not invention
-3. Record them all with `goal_refine_batch`
+1. `goal_unrefined` for the work list — each row carries its `doc_ref` where one is known — and `project_boundaries` for what is already ruled out
+2. **Read each source document once, then slice it by heading.** Goals whose `doc_ref` is null are the ones to locate; goals that have one are read straight from that section. Every goal's preamble already states its objective, so drafting is derivation, not invention
+3. Record them all with `goal_refine_batch`, **setting `doc_ref` on every goal** — file plus heading anchor. The tool stamps the commit it was read at
 4. **Raise a gate for each genuine decision** that the documents do not settle, and say so in the summary
 5. Then derive each goal's feature checklist with `derive_features` and review
+
+**Read the file once.** Several goals usually live in one document as sibling headings, so a read-per-goal is the same file two or three times over. Read it, split on the headings, draft the lot.
+
+**Set `doc_ref` even where the section was thin.** The pointer is what turns the next pass from a search into a lookup, and it is the only thing that later distinguishes an objective lifted from a document from one an agent invented because the document said little — which matters most for exactly the goals where it said little. `refined_commit` records the tree it was read at, so a reader can diff what has changed underneath since.
 
 **`/oz refine features`**
 
@@ -292,6 +296,12 @@ Raise a gate rather than deciding alone when the choice is **architectural**, an
 Report progress as **two numbers, never a ratio** — `23/75, +2 done, +3 tracked`. The numerator is what converged; the denominator growing means real work was found. A percentage reads that discovery as regression and would discourage exactly the behaviour the tracker exists to produce.
 
 Say **stalled** when nothing has moved, rather than dressing activity up as progress.
+
+## `docs/feature_tracking.md` — the one deliberate exception
+
+Goal objectives currently live nowhere but that file's H2 sections, which is why `/oz refine goals` reads it. That is the **only** sanctioned read of it, it is a one-time lift into the database, and it is why `doc_ref` exists: after the lift the pointer records what was read and the file is not consulted again.
+
+Everywhere else the rule below holds — the file is being superseded and is stale relative to the database. Do not read it for status, for what is done, or as a fallback when the tracker is unreachable.
 
 ## When the database is down
 

@@ -397,6 +397,16 @@ begin
 exception when duplicate_object then null;
 end $$;
 
+-- ------------------------------------------------ where an objective came from
+-- A goal objective is lifted from a document once, not re-derived every pass.
+-- Without a pointer there is nothing to lift *from*: the refine flow has to
+-- re-read the whole tracker markdown to locate each goal's heading, once per
+-- goal, and afterwards nothing records whether an objective was taken from the
+-- document or invented where the document was thin. doc_ref is the pointer;
+-- refined_commit is the tree it was read at, so a later reader can diff.
+alter table goal add column if not exists doc_ref        text;
+alter table goal add column if not exists refined_commit text;
+
 
 -- A design session's checkpoint: everything agreed in one sitting, recorded
 -- together so the batch is recoverable as a unit rather than as scattered rows.

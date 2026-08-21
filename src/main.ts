@@ -851,6 +851,12 @@ server.registerTool(
 					"What is deliberately excluded. The part people skip and the part that matters: goal drift is rarely someone pursuing the wrong objective, it is someone pursuing a defensible neighbouring one.",
 				),
 			constraints: z.string().optional().describe("What must hold — budget, latency, compatibility."),
+			doc_ref: z
+				.string()
+				.optional()
+				.describe(
+					"Where the objective was lifted from — file plus heading, e.g. \"docs/feature_tracking.md#go-live-gates-glg\". Record it even when the document was thin, so a later reader can tell a lifted objective from an invented one, and so the next pass reads one section instead of re-grepping the whole file.",
+				),
 			status: z.enum(["active", "paused", "achieved", "abandoned"]).optional(),
 			priority: z.number().int().optional().describe("Lower is worked first."),
 			actor: z.string().optional(),
@@ -867,6 +873,7 @@ server.registerTool(
 						doneMeans: a.done_means,
 						nonGoals: a.non_goals,
 						constraints: a.constraints,
+						docRef: a.doc_ref,
 						status: a.status,
 						priority: a.priority,
 						actor: a.actor,
@@ -903,7 +910,7 @@ server.registerTool(
 		description:
 			"Goals with no objective or no definition of done, ordered by how much work they already " +
 			"hold. These cannot be reasoned about: work under them is being ordered without anything " +
-			"saying what it is for. Refine the ones holding the most first.",
+			"saying what it is for. Refine the ones holding the most first. Each row carries its doc_ref where one is known, so the refine pass reads that section rather than searching the tracker markdown for it once per goal.",
 		inputSchema: { cwd: CWD },
 	},
 	async (a) => {
@@ -1222,7 +1229,9 @@ server.registerTool(
 		description:
 			"Refine several goals in one call. Drafting is derivable from each goal's own " +
 			"documentation, so the expensive part is the handful of genuine decisions, not a sitting " +
-			"per goal. Draft the lot, record the lot, and raise the questions that remain as gates.",
+			"per goal. Read the source document ONCE and slice it by heading — re-reading it per " +
+			"goal is the same file four times. Draft the lot, record the lot with doc_ref so the " +
+			"next pass has a pointer instead of a search, and raise the questions that remain as gates.",
 		inputSchema: {
 			goals: z
 				.array(
@@ -1234,6 +1243,9 @@ server.registerTool(
 						non_goals: z.string().optional(),
 						constraints: z.string().optional(),
 						priority: z.number().int().optional(),
+						doc_ref: z.string().optional().describe(
+							"Where the objective was lifted from — file plus heading, e.g. \"docs/feature_tracking.md#go-live-gates-glg\". Record it even when the document was thin, so a later reader can tell a lifted objective from an invented one, and so the next pass reads one section instead of re-grepping the whole file.",
+						),
 					}),
 				)
 				.min(1),
@@ -1255,6 +1267,7 @@ server.registerTool(
 							nonGoals: g.non_goals,
 							constraints: g.constraints,
 							priority: g.priority,
+							docRef: g.doc_ref,
 						})),
 						a.actor,
 					),

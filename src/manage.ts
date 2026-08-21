@@ -182,6 +182,8 @@ export async function refineGoal(
 		constraints?: string;
 		status?: string;
 		priority?: number;
+		/** Where the objective was lifted from — file plus heading. */
+		docRef?: string;
 		actor?: string;
 	},
 ) {
@@ -194,10 +196,12 @@ export async function refineGoal(
 		   constraints = coalesce($6, constraints),
 		   status      = coalesce($7, status),
 		   priority    = coalesce($8, priority),
+		   doc_ref     = coalesce($10, doc_ref),
 		   refined_at  = now(),
-		   refined_by  = $9
+		   refined_by  = $9,
+		   refined_commit = $11
 		 where name = $1
-		 returning name, prefix, status, priority, objective, done_means, non_goals, refined_at`,
+		 returning name, prefix, status, priority, objective, done_means, non_goals, doc_ref, refined_at, refined_commit`,
 		[
 			name,
 			patch.objective ?? null,
@@ -208,6 +212,8 @@ export async function refineGoal(
 			patch.status ?? null,
 			patch.priority ?? null,
 			patch.actor ?? "unknown",
+			patch.docRef ?? null,
+			ctx.git.commit,
 		],
 	);
 	if (row.rowCount === 0) throw new Error(`No such goal: ${name}`);
@@ -302,10 +308,10 @@ export async function showGoal(ctx: Ctx, name: string) {
 /** Goals with no objective recorded — they cannot be reasoned about yet. */
 export async function unrefinedGoals(ctx: Ctx) {
 	const rows = await ctx.pool.query(
-		`select c.name, count(f.id)::int as items
+		`select c.name, c.doc_ref, count(f.id)::int as items
 		   from goal c left join feature f on f.goal_id = c.id
 		  where c.objective is null or c.done_means is null
-		  group by c.name order by count(f.id) desc`,
+		  group by c.name, c.doc_ref order by count(f.id) desc`,
 	);
 	return rows.rows;
 }
@@ -329,6 +335,7 @@ export async function refineGoals(
 		nonGoals?: string;
 		constraints?: string;
 		priority?: number;
+		docRef?: string;
 	}[],
 	actor?: string,
 ) {
