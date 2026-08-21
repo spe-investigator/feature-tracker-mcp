@@ -263,6 +263,28 @@ create table if not exists study_outcome (
 
 create index if not exists study_status_idx on study (status, opened_at);
 
+-- ------------------------------------------------------- goals as objectives
+-- A goal carrying only a name and a priority is a filing label. Nothing in it
+-- says what is being attempted, so a worker cannot judge whether a feature
+-- actually serves it, and an autonomous system is left ordering work it does
+-- not understand. These columns are what make a goal reasonable-about.
+alter table goal add column if not exists objective   text;
+alter table goal add column if not exists rationale   text;
+alter table goal add column if not exists done_means  text;
+alter table goal add column if not exists non_goals   text;
+alter table goal add column if not exists constraints text;
+alter table goal add column if not exists status      text not null default 'active';
+alter table goal add column if not exists refined_at  timestamptz;
+alter table goal add column if not exists refined_by  text;
+
+do $$
+begin
+  alter table goal add constraint goal_status_check
+    check (status in ('active','paused','achieved','abandoned'));
+exception when duplicate_object then null;
+end $$;
+
+
 -- A design session's checkpoint: everything agreed in one sitting, recorded
 -- together so the batch is recoverable as a unit rather than as scattered rows.
 create table if not exists checkpoint (

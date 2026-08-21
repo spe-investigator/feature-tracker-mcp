@@ -36,6 +36,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
 | `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
 | `/oz stop` | Finish the current step everywhere and stop |
+| `/oz goal <name>` | Interactive: work out what a goal is actually for, ending in consensus |
 | `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
 | `/oz study <question>` | Investigate in depth; deliverable is a document and a recommendation |
 | `/oz scan <dimension>` | Run the cheap probe and record parity — `documentation` or `code` |
@@ -96,6 +97,28 @@ The checkpoint takes **everything the session produced, not just the features**:
 
 One call, one transaction, one grouping id — so the batch is recoverable as a unit and you can tell later which rows came from that sitting. Duplicates are reported rather than skipped, and "three of your fourteen already exist" is information the session should see.
 
+### `/oz goal` — refining the objective
+
+**The two interactive sessions are `/oz goal` and `/oz design`.** Both are conversations with the principal that run until consensus and then record once. Everything else in oz is derivable work.
+
+A goal with only a name and a priority is a filing label. Nothing in it says what is being attempted, so a worker cannot tell whether the feature it is about to build serves the goal or merely sits under it — and an autonomous system is then ordering work it does not understand.
+
+Work out, together:
+
+| | |
+|---|---|
+| **Objective** | What is actually being achieved, in the principal's terms rather than the code's |
+| **Why it matters** | And what happens if it is not done |
+| **Done means** | How anyone can tell the goal is finished, not merely worked on |
+| **Non-goals** | What is deliberately excluded |
+| **Constraints** | What must hold — budget, latency, compatibility |
+
+**Push hardest on non-goals.** It is the field people skip and the one that does the work: goal drift is rarely someone pursuing the wrong objective, it is someone pursuing a defensible neighbouring one. A goal that excludes nothing constrains nothing.
+
+**Push hardest after that on done-means.** Without it a goal cannot be finished, only worked on indefinitely.
+
+Record with `goal_refine` **once, at consensus** — not as the conversation goes. `/oz goals` shows what is refined; `goal_unrefined` shows what is not, worst first.
+
 ### `/oz study`
 
 For questions that need investigating before anything can sensibly be built. Runs the `oz-study` agent, whose deliverable is a document plus a recommendation, and which links what it **spawned** and what it **killed** — `killed` matters as much, because without it the reason something was dropped disappears and it gets re-proposed by someone who never read the study.
@@ -104,7 +127,7 @@ For questions that need investigating before anything can sensibly be built. Run
 
 ## Which tool backs which command
 
-All 33 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 36 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -115,6 +138,7 @@ All 33 tools take an optional `cwd`. **Default to the session's own working dire
 | `parity` | `parity_gaps` |
 | `cover` | `parity_set` |
 | `goals` | `goal_list` / `goal_set` |
+| `goal <name>` | `goal_show` then `goal_refine` (once, at consensus) |
 | `prune` | `goal_prune` |
 | `status` | `tracker_status` |
 | `table` | `feature_list` |

@@ -808,6 +808,96 @@ server.registerTool(
 	},
 );
 
+server.registerTool(
+	"goal_refine",
+	{
+		description:
+			"Record a goal's objective after a refinement session with the principal. A goal carrying " +
+			"only a name and a priority is a filing label: nothing in it says what is being attempted, " +
+			"so a worker cannot judge whether a feature actually serves it. Do NOT call this mid-" +
+			"discussion — record once, when consensus is reached.",
+		inputSchema: {
+			name: z.string(),
+			objective: z
+				.string()
+				.optional()
+				.describe("What is actually being achieved, in the principal's terms, not the code's."),
+			rationale: z.string().optional().describe("Why it matters, and what happens if it is not done."),
+			done_means: z
+				.string()
+				.optional()
+				.describe("How anyone can tell the goal is finished rather than merely worked on."),
+			non_goals: z
+				.string()
+				.optional()
+				.describe(
+					"What is deliberately excluded. The part people skip and the part that matters: goal drift is rarely someone pursuing the wrong objective, it is someone pursuing a defensible neighbouring one.",
+				),
+			constraints: z.string().optional().describe("What must hold — budget, latency, compatibility."),
+			status: z.enum(["active", "paused", "achieved", "abandoned"]).optional(),
+			priority: z.number().int().optional().describe("Lower is worked first."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await manage.refineGoal(ctx, a.name, {
+						objective: a.objective,
+						rationale: a.rationale,
+						doneMeans: a.done_means,
+						nonGoals: a.non_goals,
+						constraints: a.constraints,
+						status: a.status,
+						priority: a.priority,
+						actor: a.actor,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"goal_show",
+	{
+		description:
+			"One goal in full — objective, what done means, what is explicitly excluded, constraints — " +
+			"with its item counts. A worker should read this before starting, so it can tell whether " +
+			"what it is about to build actually serves the goal.",
+		inputSchema: { name: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.showGoal(ctx, a.name)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"goal_unrefined",
+	{
+		description:
+			"Goals with no objective or no definition of done, ordered by how much work they already " +
+			"hold. These cannot be reasoned about: work under them is being ordered without anything " +
+			"saying what it is for. Refine the ones holding the most first.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.unrefinedGoals(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
 async function main() {
 	await server.connect(new StdioServerTransport());
 	console.error("feature-tracker MCP server running on stdio");

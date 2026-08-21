@@ -12,6 +12,7 @@ import type { Ctx } from "./store.js";
 export async function listGoals(ctx: Ctx) {
 	const rows = await ctx.pool.query(
 		`select c.name, c.prefix, c.priority, c.max_parallel, c.next_seq,
+		        c.status, c.objective, c.done_means, c.refined_at,
 		        count(f.id)::int as items,
 		        count(f.id) filter (where f.status = 'done')::int as done,
 		        count(f.id) filter (where f.status = 'in_progress')::int as in_progress
@@ -155,6 +156,83 @@ export async function parityGaps(ctx: Ctx, goal?: string) {
 		  where ($1::text is null or c.name = $1)
 		  group by p.dimension, d.ord order by d.ord`,
 		[goal ?? null],
+	);
+	return rows.rows;
+}
+
+
+/**
+ * Records a goal's objective after a refinement session.
+ *
+ * `non_goals` earns its place: most goal drift is not someone pursuing the
+ * wrong objective, it is someone pursuing a defensible neighbouring one. Naming
+ * what is deliberately excluded is the only part of a goal statement that
+ * reliably stops that, and it is the part people skip.
+ *
+ * `done_means` is what lets a goal be finished rather than merely worked on.
+ */
+export async function refineGoal(
+	ctx: Ctx,
+	name: string,
+	patch: {
+		objective?: string;
+		rationale?: string;
+		doneMeans?: string;
+		nonGoals?: string;
+		constraints?: string;
+		status?: string;
+		priority?: number;
+		actor?: string;
+	},
+) {
+	const row = await ctx.pool.query(
+		`update goal set
+		   objective   = coalesce($2, objective),
+		   rationale   = coalesce($3, rationale),
+		   done_means  = coalesce($4, done_means),
+		   non_goals   = coalesce($5, non_goals),
+		   constraints = coalesce($6, constraints),
+		   status      = coalesce($7, status),
+		   priority    = coalesce($8, priority),
+		   refined_at  = now(),
+		   refined_by  = $9
+		 where name = $1
+		 returning name, prefix, status, priority, objective, done_means, non_goals, refined_at`,
+		[
+			name,
+			patch.objective ?? null,
+			patch.rationale ?? null,
+			patch.doneMeans ?? null,
+			patch.nonGoals ?? null,
+			patch.constraints ?? null,
+			patch.status ?? null,
+			patch.priority ?? null,
+			patch.actor ?? "unknown",
+		],
+	);
+	if (row.rowCount === 0) throw new Error(`No such goal: ${name}`);
+	return row.rows[0];
+}
+
+/** One goal in full, with what it holds — what a worker should read before starting. */
+export async function showGoal(ctx: Ctx, name: string) {
+	const g = await ctx.pool.query("select * from goal where name = $1", [name]);
+	if (g.rowCount === 0) throw new Error(`No such goal: ${name}`);
+	const counts = await ctx.pool.query(
+		`select f.status, count(*)::int as n from feature f
+		   join goal c on c.id = f.goal_id where c.name = $1 group by f.status`,
+		[name],
+	);
+	return { goal: g.rows[0], counts: counts.rows };
+}
+
+/** Goals with no objective recorded — they cannot be reasoned about yet. */
+export async function unrefinedGoals(ctx: Ctx) {
+	const rows = await ctx.pool.query(
+		`select c.name, count(f.id)::int as items
+		   from goal c left join feature f on f.goal_id = c.id
+		  where c.objective is null or c.done_means is null
+		  group by c.name order by count(f.id) desc`,
 	);
 	return rows.rows;
 }
