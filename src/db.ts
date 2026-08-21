@@ -263,6 +263,28 @@ create table if not exists study_outcome (
 
 create index if not exists study_status_idx on study (status, opened_at);
 
+-- ------------------------------------------------- studies are pre-registered
+-- A study whose method is settled after seeing the data can be reverse-
+-- engineered to its conclusion. Recording the method, the evidence that would
+-- settle it, and what would falsify it BEFORE execution is what makes the
+-- answer worth anything -- and it is cheap, because it is a conversation that
+-- was going to happen anyway.
+alter table study add column if not exists method            text;
+alter table study add column if not exists decisive_evidence text;
+alter table study add column if not exists falsifier         text;
+alter table study add column if not exists designed_at       timestamptz;
+alter table study add column if not exists designed_by       text;
+alter table study add column if not exists method_revisions  int not null default 0;
+
+do $$
+begin
+  alter table study drop constraint if exists study_status_check;
+  alter table study add constraint study_status_check
+    check (status in ('open','designed','in_progress','concluded','abandoned'));
+exception when others then null;
+end $$;
+
+
 -- ------------------------------------------------------- goals as objectives
 -- A goal carrying only a name and a priority is a filing label. Nothing in it
 -- says what is being attempted, so a worker cannot judge whether a feature

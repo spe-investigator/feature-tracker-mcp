@@ -121,3 +121,60 @@ export async function show(ctx: Ctx, id: string) {
 	);
 	return { study: s.rows[0], outcomes: o.rows };
 }
+
+
+/**
+ * Records the method agreed with the principal, before execution.
+ *
+ * This is pre-registration, and it is the whole reason the design phase exists.
+ * A method chosen after seeing the data can be selected -- consciously or not --
+ * for the answer it produces, which is exactly the specification-search problem
+ * this project keeps running into elsewhere. Fixing the method first costs a
+ * conversation that was going to happen anyway.
+ *
+ * `falsifier` is the field that does the work. A study with no stated way to be
+ * wrong is advocacy with citations.
+ */
+export async function design(
+	ctx: Ctx,
+	id: string,
+	input: {
+		method: string;
+		decisiveEvidence?: string;
+		falsifier?: string;
+		actor?: string;
+	},
+) {
+	const current = await ctx.pool.query<{ status: string; method: string | null }>(
+		"select status, method from study where id = $1",
+		[id],
+	);
+	if (current.rowCount === 0) throw new Error(`No such study: ${id}`);
+
+	// Revising a method after execution began is legitimate -- the first attempt
+	// can turn out to be unanswerable -- but it must be visible, because a
+	// silently revised method is indistinguishable from a fitted one.
+	const revising = current.rows[0].method !== null;
+
+	const row = await ctx.pool.query(
+		`update study set
+		   method            = $2,
+		   decisive_evidence = coalesce($3, decisive_evidence),
+		   falsifier         = coalesce($4, falsifier),
+		   designed_at       = now(),
+		   designed_by       = $5,
+		   method_revisions  = method_revisions + $6,
+		   status            = case when status in ('open') then 'designed' else status end
+		 where id = $1
+		 returning id, status, method, decisive_evidence, falsifier, method_revisions`,
+		[id, input.method, input.decisiveEvidence ?? null, input.falsifier ?? null, input.actor ?? "unknown", revising ? 1 : 0],
+	);
+
+	return {
+		...row.rows[0],
+		revised: revising,
+		note: revising
+			? "Method revised after one was already recorded. This is legitimate but is counted: a silently revised method is indistinguishable from a fitted one."
+			: "Method pre-registered before execution.",
+	};
+}

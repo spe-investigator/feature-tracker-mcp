@@ -898,6 +898,52 @@ server.registerTool(
 	},
 );
 
+server.registerTool(
+	"study_design",
+	{
+		description:
+			"Record the method agreed with the principal, BEFORE execution. This is pre-registration " +
+			"and it is the point of the design phase: a method chosen after seeing the data can be " +
+			"selected — consciously or not — for the answer it produces. Call this once, at consensus, " +
+			"and do not execute a study that has no method recorded. Revising a method later is allowed " +
+			"and is counted, because a silently revised method is indistinguishable from a fitted one.",
+		inputSchema: {
+			id: z.string(),
+			method: z
+				.string()
+				.describe("How the question will actually be answered — the data, the comparison, the unit."),
+			decisive_evidence: z
+				.string()
+				.optional()
+				.describe("What result would settle it, in either direction, agreed in advance."),
+			falsifier: z
+				.string()
+				.optional()
+				.describe(
+					"What would show the expected answer is wrong. A study with no stated way to be wrong is advocacy with citations.",
+				),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await study.design(ctx, a.id, {
+						method: a.method,
+						decisiveEvidence: a.decisive_evidence,
+						falsifier: a.falsifier,
+						actor: a.actor,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
 async function main() {
 	await server.connect(new StdioServerTransport());
 	console.error("feature-tracker MCP server running on stdio");

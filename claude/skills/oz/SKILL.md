@@ -119,15 +119,27 @@ Work out, together:
 
 Record with `goal_refine` **once, at consensus** — not as the conversation goes. `/oz goals` shows what is refined; `goal_unrefined` shows what is not, worst first.
 
-### `/oz study`
+### `/oz study` — design, execute, fold back
 
-For questions that need investigating before anything can sensibly be built. Runs the `oz-study` agent, whose deliverable is a document plus a recommendation, and which links what it **spawned** and what it **killed** — `killed` matters as much, because without it the reason something was dropped disappears and it gets re-proposed by someone who never read the study.
+**Three interactive sessions exist: `/oz goal`, `/oz design`, `/oz study`.** All three run to consensus with the principal and record once. Everything else in oz is derivable work.
+
+A study has three phases and **starts at design, not execution**:
+
+**1. Design — with you.** Agree what the question actually is, then the method: the data, the comparison, the unit of analysis; what evidence would be **decisive** in either direction; and what would **falsify** the expected answer. Recorded once with `study_design`.
+
+This is **pre-registration**, and it is why the phase exists. A method chosen after seeing the data can be selected — consciously or not — for the answer it produces. That is the specification-search problem this project keeps hitting elsewhere, and fixing the method first costs a conversation that was going to happen anyway.
+
+**A study with no stated way to be wrong is advocacy with citations.** Push hardest on the falsifier.
+
+**2. Execute.** `oz-study` runs what was agreed and will not start without a recorded method. If the agreed comparison turns out not to answer the question, it comes back to you rather than quietly substituting another — method revisions are counted, because a silently revised method is indistinguishable from a fitted one.
+
+**3. Fold back.** The findings return with the features they **spawned**, **killed** or **informed**. `killed` matters as much as `spawned`: without it the reason something was dropped disappears and it gets re-proposed by someone who never read the study.
 
 **Concluding "do not build this" is a successful study.**
 
 ## Which tool backs which command
 
-All 36 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 37 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -148,7 +160,7 @@ All 36 tools take an optional `cwd`. **Default to the session's own working dire
 | `pause` / `resume` / `stop` | `directive_issue`, and workers `directive_poll` / `directive_ack` |
 | `scan` | `parity_scan` |
 | `design` | `checkpoint` (one call, at the end) |
-| `study` | `study_open` / `study_outcome` / `study_conclude` |
+| `study` | `study_open` → `study_design` (at consensus) → execute → `study_outcome` / `study_conclude` |
 | `workers` | `worker_list`, fed by `worker_heartbeat` |
 | `gates` | `gate_list` |
 | `approve` / `reject` | `gate_decide` |
