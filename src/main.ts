@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { closeAll } from "./db.js";
+import * as manage from "./manage.js";
 import * as store from "./store.js";
 
 const server = new McpServer({ name: "feature-tracker", version: "0.1.0" });
@@ -222,6 +223,195 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await store.summary(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"category_list",
+	{
+		description:
+			"Categories with their priority, parallelism cap, and item counts. Every feature must " +
+			"belong to one — an uncategorised item is one nobody picks up. Check here before " +
+			"proposing, so a near-duplicate category is not created alongside an existing one.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.listCategories(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"category_set",
+	{
+		description:
+			"Set a category's priority and how many of its features may be worked at once. " +
+			"Parallelism is capped per category rather than by token budget: the limit that matters " +
+			"is how many things are changing simultaneously.",
+		inputSchema: {
+			name: z.string(),
+			priority: z.number().int().optional().describe("Lower is worked first."),
+			max_parallel: z.number().int().positive().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await manage.setCategory(ctx, a.name, { priority: a.priority, maxParallel: a.max_parallel })),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"category_prune",
+	{
+		description:
+			"List categories holding no features, and optionally remove them. Defaults to a dry run: " +
+			"a category with work is never removed, and Miscellaneous is always kept.",
+		inputSchema: {
+			apply: z.boolean().optional().describe("Omit for a dry run."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.pruneCategories(ctx, a.apply ?? false)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_link",
+	{
+		description:
+			"Record that one feature depends on another. Priority order is meaningless without this: " +
+			"the highest-priority item may be blocked, and handing it to a worker wastes the worker.",
+		inputSchema: {
+			id: z.string().describe("The dependent feature, e.g. DIP-20"),
+			depends_on: z.string().describe("What it waits for, e.g. DIP-19"),
+			note: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.link(ctx, a.id, a.depends_on, a.note)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_unlink",
+	{
+		description: "Remove a dependency between two features.",
+		inputSchema: { id: z.string(), depends_on: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.unlink(ctx, a.id, a.depends_on)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_ready",
+	{
+		description:
+			"What can be worked right now: not done, and nothing it depends on is outstanding, in " +
+			"category-priority then feature-priority order. This is what a worker should pull from.",
+		inputSchema: {
+			category: z.string().optional(),
+			limit: z.number().int().positive().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.ready(ctx, a.category, a.limit)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_blocked",
+	{
+		description: "What is waiting, and on what. The mirror of feature_ready.",
+		inputSchema: { category: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.blocked(ctx, a.category)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"parity_set",
+	{
+		description:
+			"Record whether a feature is covered in one dimension — code, unit tests, functional " +
+			"tests, documentation, builds, infrastructure. Work is only done when it is done in " +
+			"every dimension; tracking code alone lets the rest drift silently.",
+		inputSchema: {
+			id: z.string(),
+			dimension: z.enum([
+				"code",
+				"tests_unit",
+				"tests_functional",
+				"documentation",
+				"screens",
+				"builds",
+				"infrastructure",
+				"features",
+			]),
+			state: z.enum(["unknown", "missing", "partial", "satisfied", "not_applicable"]),
+			detail: z.string().optional().describe("What was checked, and how."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await manage.setParity(ctx, a.id, a.dimension, a.state, a.detail, a.actor)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"parity_gaps",
+	{
+		description:
+			"Coverage by dimension: how many features are unknown, missing, partial or satisfied. " +
+			"The cheap probe's target list — it decides where to spend effort, and is not itself the fix.",
+		inputSchema: { category: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.parityGaps(ctx, a.category)));
 		} catch (e) {
 			return fail(e);
 		}
