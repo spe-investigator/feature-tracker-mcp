@@ -1,4 +1,5 @@
 import type { Ctx } from "./store.js";
+import * as confer from "./confer.js";
 
 /**
  * Operations the first tool set left to raw SQL.
@@ -9,6 +10,11 @@ import type { Ctx } from "./store.js";
  * work with no audit trail and no way for a session to repeat it.
  */
 
+/**
+ * Grouped by the primary key rather than by the selected columns: Postgres
+ * recognises the functional dependency and lets every other `c.*` through, so
+ * adding a column to the select list cannot break the group by again.
+ */
 export async function listGoals(ctx: Ctx) {
 	const rows = await ctx.pool.query(
 		`select c.name, c.prefix, c.priority, c.max_parallel, c.next_seq,
@@ -17,7 +23,7 @@ export async function listGoals(ctx: Ctx) {
 		        count(f.id) filter (where f.status = 'done')::int as done,
 		        count(f.id) filter (where f.status = 'in_progress')::int as in_progress
 		   from goal c left join feature f on f.goal_id = c.id
-		  group by c.name, c.prefix, c.priority, c.max_parallel, c.next_seq
+		  group by c.id
 		  order by c.priority asc, c.name asc`,
 	);
 	return rows.rows;
@@ -338,19 +344,34 @@ export async function refineGoals(
 		docRef?: string;
 	}[],
 	actor?: string,
+	conferral?: confer.ConferralInput,
 ) {
+	// Validated once for the batch rather than once per goal: the pair argues
+	// about the SET of objectives -- whether they overlap, whether one swallows
+	// another -- and that argument does not decompose into four separate ones.
+	const c = (await confer.conferralRequired(ctx))
+		? await confer.validate(ctx, conferral, "Refining goals")
+		: conferral;
+
 	const refined: string[] = [];
 	const failed: { name: string; reason: string }[] = [];
 	for (const g of goals) {
 		try {
 			await refineGoal(ctx, g.name, { ...g, actor });
+			if (c) await confer.record(ctx.pool, ctx, "goal", g.name, c);
 			refined.push(g.name);
 		} catch (error) {
 			failed.push({ name: g.name, reason: error instanceof Error ? error.message : String(error) });
 		}
 	}
 	const remaining = await unrefinedGoals(ctx);
-	return { refined: refined.length, goals: refined, failed, still_unrefined: remaining };
+	return {
+		refined: refined.length,
+		goals: refined,
+		failed,
+		still_unrefined: remaining,
+		conferral: c ? { peer: c.peer ?? "chatgpt", rounds: c.rounds, outcome: c.outcome } : null,
+	};
 }
 
 /**
@@ -365,7 +386,12 @@ export async function refineFeatures(
 	ctx: Ctx,
 	items: { id: string; acceptance?: string; body?: string; priority?: number; note?: string }[],
 	actor?: string,
+	conferral?: confer.ConferralInput,
 ) {
+	const c = (await confer.conferralRequired(ctx))
+		? await confer.validate(ctx, conferral, "Refining features")
+		: conferral;
+
 	const updated: string[] = [];
 	const failed: { id: string; reason: string }[] = [];
 	for (const i of items) {
@@ -386,6 +412,7 @@ export async function refineFeatures(
 				[i.id, actor ?? "unknown", JSON.stringify({ note: i.note ?? null, set_acceptance: Boolean(i.acceptance) }),
 				 ctx.git.commit, ctx.git.branch, ctx.git.dirty, ctx.git.root],
 			);
+			if (c) await confer.record(ctx.pool, ctx, "feature", i.id, c);
 			updated.push(i.id);
 		} catch (error) {
 			failed.push({ id: i.id, reason: error instanceof Error ? error.message : String(error) });
@@ -394,7 +421,13 @@ export async function refineFeatures(
 	const without = await ctx.pool.query<{ n: number }>(
 		"select count(*)::int n from feature where acceptance is null and status not in ('done','dropped')",
 	);
-	return { updated: updated.length, ids: updated, failed, still_without_acceptance: without.rows[0].n };
+	return {
+		updated: updated.length,
+		ids: updated,
+		failed,
+		still_without_acceptance: without.rows[0].n,
+		conferral: c ? { peer: c.peer ?? "chatgpt", rounds: c.rounds, outcome: c.outcome } : null,
+	};
 }
 
 /** Open features with no acceptance criteria — the refine-features work list. */

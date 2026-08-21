@@ -5,6 +5,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import * as backup from "./backup.js";
 import { closeAll } from "./db.js";
+import * as confer from "./confer.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
 import * as derive from "./derive.js";
@@ -40,6 +41,54 @@ async function withCtx<T>(cwd: string | undefined, fn: (ctx: store.Ctx) => Promi
 function fail(error: unknown): CallToolResult {
 	return result(error instanceof Error ? error.message : String(error), true);
 }
+
+
+/**
+ * The record of an exchange with a peer model, required before oz accepts work
+ * product. Every field is one a caller could fabricate, so none of them prove
+ * the conferral happened -- what they do is make the shortcut explicit and
+ * leave it on the record where the principal can find it.
+ */
+const CONFERRAL = z
+	.object({
+		peer: z
+			.string()
+			.optional()
+			.describe("Which channel: chatgpt, claude-hard, deepseek. Defaults to chatgpt."),
+		thread_id: z.string().optional().describe("The peer thread, so the exchange stays resumable and auditable."),
+		rounds: z
+			.number()
+			.int()
+			.min(1)
+			.describe(
+				"How many exchanges it took. One round is a single shot and rarely settles anything real; the cap is a setting, and hitting it means stalemate, not persistence.",
+			),
+		outcome: z
+			.enum(["converged", "converged_after_revision", "stalemate", "regression", "unresolved_context"])
+			.describe(
+				"How the loop ended. converged: same place. converged_after_revision: the peer moved you and you APPLIED the change. stalemate: circling. regression: a round contradicted what both had settled earlier. unresolved_context: it named something it needed that could not be supplied. The last three do not settle anything — raise a gate with them instead.",
+			),
+		asked: z
+			.string()
+			.describe(
+				"The framing you put to the peer, verbatim — not a summary of it. This is where steering hides: a peer fed a leading question agrees, and without the framing on record that is indistinguishable from independent agreement.",
+			),
+		claude_position: z.string().optional().describe("What you held going in."),
+		peer_position: z.string().describe("What the peer actually said, including where it still disagrees."),
+		resolution: z.string().optional().describe("What the pair settled on. Required when the outcome converged."),
+		incorporated: z
+			.string()
+			.optional()
+			.describe(
+				"What you changed as a result. Required after a revision — and the artifact being recorded in this same call should already reflect it. Feedback logged beside an unchanged draft changes nothing.",
+			),
+		lacked: z
+			.string()
+			.optional()
+			.describe("What the peer said it was missing, in its own words. The tell for a thin brief."),
+		actor: z.string().optional(),
+	})
+	.optional();
 
 server.registerTool(
 	"feature_propose",
@@ -171,6 +220,13 @@ server.registerTool(
 				.string()
 				.optional()
 				.describe("The alternatives, stated so they can be chosen between."),
+			conferral: CONFERRAL.describe(
+				"Required for soft gates (architectural, install): they are forks two specialists settle, " +
+					"so raising one without having conferred is refused. A converged conferral closes the " +
+					"gate without troubling the principal; a stalemate or regression promotes it to them with " +
+					"both positions attached. spend and irreversible gates are always the principal's and this " +
+					"is optional on them.",
+			),
 			recommendation: z
 				.string()
 				.optional()
@@ -811,13 +867,23 @@ server.registerTool(
 			goal: z.string().optional().describe("The goal the session was about, if it was about one."),
 			note: z.string().optional().describe("What the session concluded, in a sentence or two."),
 			actor: z.string().optional(),
+			conferral: CONFERRAL.describe(
+				"Required. One conferral for the sitting. A design is argued as a whole — whether the pieces fit, what it left out — not item by item.",
+			),
 			cwd: CWD,
 		},
 	},
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) =>
-				result(await store.checkpoint(ctx, a.items, { goal: a.goal, note: a.note, actor: a.actor })),
+				result(
+					await store.checkpoint(ctx, a.items, {
+						goal: a.goal,
+						note: a.note,
+						actor: a.actor,
+						conferral: a.conferral,
+					}),
+				),
 			);
 		} catch (e) {
 			return fail(e);
@@ -947,6 +1013,9 @@ server.registerTool(
 					"What would show the expected answer is wrong. A study with no stated way to be wrong is advocacy with citations.",
 				),
 			actor: z.string().optional(),
+			conferral: CONFERRAL.describe(
+				"Required. The peer DRAFTS here rather than checks. A method is attacked best by whoever did not write it, and the falsifier is the part a single reasoner is least able to test, because it asks how its own expected answer could be wrong.",
+			),
 			cwd: CWD,
 		},
 	},
@@ -959,6 +1028,7 @@ server.registerTool(
 						decisiveEvidence: a.decisive_evidence,
 						falsifier: a.falsifier,
 						actor: a.actor,
+						conferral: a.conferral,
 					}),
 				),
 			);
@@ -1250,6 +1320,9 @@ server.registerTool(
 				)
 				.min(1),
 			actor: z.string().optional(),
+			conferral: CONFERRAL.describe(
+				"Required. One conferral covers the batch: the pair argues about the SET of objectives — whether they overlap, whether one swallows another — and that argument does not decompose into one review per goal.",
+			),
 			cwd: CWD,
 		},
 	},
@@ -1270,6 +1343,7 @@ server.registerTool(
 							docRef: g.doc_ref,
 						})),
 						a.actor,
+						a.conferral,
 					),
 				),
 			);
@@ -1299,12 +1373,15 @@ server.registerTool(
 				)
 				.min(1),
 			actor: z.string().optional(),
+			conferral: CONFERRAL.describe(
+				"Required. One conferral covers the batch. Acceptance criteria are argued as a set — whether they are testable, whether they would let a worker call something done that is not.",
+			),
 			cwd: CWD,
 		},
 	},
 	async (a) => {
 		try {
-			return await withCtx(a.cwd, async (ctx) => result(await manage.refineFeatures(ctx, a.items, a.actor)));
+			return await withCtx(a.cwd, async (ctx) => result(await manage.refineFeatures(ctx, a.items, a.actor, a.conferral)));
 		} catch (e) {
 			return fail(e);
 		}
@@ -1385,6 +1462,101 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await backup.restore(ctx, a.name, a.confirm)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"confer_record",
+	{
+		description:
+			"Record an exchange with a peer model as its own act. Use for a diff review before a " +
+			"feature is marked done — a worker cannot both review its own work and close it in one " +
+			"call, so the review has to exist first — and for any conferral worth keeping that is not " +
+			"attached to another write. The subject must already exist.",
+		inputSchema: {
+			subject_kind: z
+				.enum(["goal", "feature", "gate", "study", "checkpoint", "diff"])
+				.describe("'diff' is the code review that gates a feature reaching done."),
+			subject_id: z.string().describe("The feature id, goal name, study id, or gate id it concerns."),
+			conferral: CONFERRAL,
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => {
+				const c = await confer.validate(ctx, a.conferral, "Recording a conferral");
+				const id = await confer.record(ctx.pool, ctx, a.subject_kind, a.subject_id, c);
+				return result({ id, subject: `${a.subject_kind}:${a.subject_id}`, outcome: c.outcome });
+			});
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"confer_history",
+	{
+		description:
+			"What a subject has been through with a peer, newest first. Omit both filters for the " +
+			"whole project. Read this before re-litigating something — an argument already had and " +
+			"settled is on the record here.",
+		inputSchema: {
+			subject_kind: z.enum(["goal", "feature", "gate", "study", "checkpoint", "diff"]).optional(),
+			subject_id: z.string().optional(),
+			limit: z.number().int().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await confer.history(ctx, a.subject_kind, a.subject_id, a.limit)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"confer_digest",
+	{
+		description:
+			"Whether the peer channel is earning its place: where it changed the answer, and where " +
+			"it could not settle something. Both halves are reported, because showing only the " +
+			"first would make the mechanism unfalsifiable.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await confer.digest(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"gate_reopen",
+	{
+		description:
+			"Pull back a gate the pair settled. Auto-settling is only safe because it is reversible: " +
+			"two models can be confidently wrong together, and the principal finding that out later " +
+			"needs a lever, not an argument. Reopened gates come back as hard.",
+		inputSchema: {
+			id: z.number().int(),
+			note: z.string().optional().describe("Why it is being reopened. Outlives the decision."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await store.reopenGate(ctx, a.id, a.note)));
 		} catch (e) {
 			return fail(e);
 		}

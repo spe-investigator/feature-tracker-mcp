@@ -10,6 +10,7 @@ Each project gets its own Postgres instance in a `.oz` folder — the project ow
 
 - [The model](#the-model)
 - [Commands](#commands)
+- [The peer](#the-peer)
 - [Agents](#agents)
 - [Install](#install)
 - [Design notes](#design-notes)
@@ -26,6 +27,8 @@ Each project gets its own Postgres instance in a `.oz` folder — the project ow
 **Parity** is tracked across eight dimensions, because work is only done when it is done in all of them: code, unit tests, functional tests, documentation, screens, builds, infrastructure, features.
 
 **Studies** are investigations whose deliverable is a document and a decision. Pre-registered, and allowed to conclude "do not build this".
+
+**Conferrals** are the record of Claude working a judgement out with a peer model — ChatGPT, a harder-thinking Claude, DeepSeek. Every goal, feature, study, checkpoint and finished diff requires one, enforced by the tools rather than requested by the docs.
 
 ## Commands
 
@@ -68,6 +71,28 @@ Driven through the `/oz` skill.
 | `/oz parity [goal]` · `/oz scan <dimension>` | Coverage, and the cheap probe that populates it |
 | `/oz goals` · `/oz prune` | Goals and hygiene |
 | `/oz db backup` · `/oz db backups` · `/oz db restore` | Dump, list, and restore the tracker — take one before any bulk pass |
+
+## The peer
+
+**One reasoner cannot find its own blind spot**, and the principal cannot always supply one. When the question is a derivation they would have to take on trust, asking them is not review — it is handing over an unread liability. That is the problem this exists to solve.
+
+**A conferral is an exchange, not a verdict.** It runs rounds: put the actual draft and reasoning to the peer, settle what it says it lacked, check what it asserts, disagree where you disagree, keep going while it is still converging, stop when circling. How it ends decides who hears about it.
+
+| Outcome | Consequence |
+|---|---|
+| `converged` | Recorded. The principal is not involved |
+| `converged_after_revision` | The peer moved Claude and the change was **applied**. Recorded with what changed |
+| `stalemate` · `regression` · `unresolved_context` | Promoted to the principal, carrying both positions |
+
+**Soft gates never reach the principal.** `architectural` and `install` forks are raised into the loop — `gate_raise` refuses one with no conferral, because escalating instead of thinking is what made the queue unreadable. `spend` and `irreversible` are always the principal's: two models agreeing is not authorisation to spend someone's money or to take an action with no undo.
+
+**The peer drafts where it should.** Study pre-registration is written by the peer and attacked by Claude, because a method is attacked best by whoever did not write it, and the falsifier is the question a single reasoner is least able to ask itself.
+
+**A feature cannot reach `done` until its diff has been through a peer** — checked against the database, not asserted in the same call that closes the work.
+
+**Enforcement is mechanical because prose failed.** The `actor` field has accepted the value `chat` since the first commit and across 76 recorded events has never once held it. A mechanism that recommends conferral is a mechanism that gets skipped.
+
+**The framing is kept verbatim.** Claude chooses what the peer sees, so agreement can be manufactured with a leading question — and from outside, that is indistinguishable from independent agreement. `asked` and the peer's own account of what it `lacked` are what make it distinguishable.
 
 ## Agents
 
@@ -117,10 +142,13 @@ Builds, copies the `/oz` skill and the agents into `~/.claude`, and registers th
 
 **An objective is lifted once, not re-derived.** Goals carry `doc_ref` — the file and heading their objective came from — and `refined_commit`, the tree it was read at. Without the pointer a refine pass has to re-read the whole source document to locate each goal's section, once per goal, and afterwards nothing distinguishes an objective taken from the document from one invented where the document was thin.
 
+**Incorporation, not annotation.** `converged_after_revision` requires stating what changed, and the tool refuses the outcome without it. Feedback logged beside an unchanged draft changes nothing and reads as diligence — which is worse than not conferring, because it looks like the mechanism worked.
+
 ## What is not built
 
 - **`/oz start` has never been executed.** The spawn line is documented but background spawning is untested here. Try `/oz task` on one goal first.
 - **The interactive flows are unrun.** `/oz refine`, `/oz design`, `/oz study` and `/oz goal` are written and their tools are tested individually; the conversations are not.
 - **Parity probes exist for `documentation` and `code` only.** `builds` and `infrastructure` need a real check — a build, an applied migration — and a reference search would only pretend to answer them. `screens` is switched off.
-- **No tests.** The server is load-bearing and has none.
+- **No test suite.** The conferral enforcement has 11 passing checks; nothing else does.
+- **The conferral loop has never been run for real.** The enforcement is tested against fabricated conferrals, which is exactly what it cannot detect. Whether the exchanges actually happen is a property of the sessions, not of this code.
 - **The markdown renderer** that would regenerate a human-readable tracker from the database does not exist, so a migrated markdown tracker cannot be diffed against the database to prove nothing was lost.

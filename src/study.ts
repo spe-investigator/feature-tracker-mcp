@@ -1,4 +1,5 @@
 import type { Ctx } from "./store.js";
+import * as confer from "./confer.js";
 
 /**
  * Studies: investigations whose deliverable is a document and a decision.
@@ -143,8 +144,17 @@ export async function design(
 		decisiveEvidence?: string;
 		falsifier?: string;
 		actor?: string;
+		conferral?: confer.ConferralInput;
 	},
 ) {
+	// Pre-registration is the one place the peer is not a checker but the author:
+	// a method is attacked best by whoever did not write it, and the falsifier is
+	// the part a single reasoner is least able to test, because it asks how their
+	// own expected answer could be wrong.
+	const c = (await confer.conferralRequired(ctx))
+		? await confer.validate(ctx, input.conferral, "Pre-registering a study method")
+		: input.conferral;
+
 	const current = await ctx.pool.query<{ status: string; method: string | null }>(
 		"select status, method from study where id = $1",
 		[id],
@@ -170,9 +180,12 @@ export async function design(
 		[id, input.method, input.decisiveEvidence ?? null, input.falsifier ?? null, input.actor ?? "unknown", revising ? 1 : 0],
 	);
 
+	if (c) await confer.record(ctx.pool, ctx, "study", id, c);
+
 	return {
 		...row.rows[0],
 		revised: revising,
+		conferral: c ? { peer: c.peer ?? "chatgpt", rounds: c.rounds, outcome: c.outcome } : null,
 		note: revising
 			? "Method revised after one was already recorded. This is legitimate but is counted: a silently revised method is indistinguishable from a fitted one."
 			: "Method pre-registered before execution.",

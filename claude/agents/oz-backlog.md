@@ -6,7 +6,7 @@ description: >
   Use PROACTIVELY when items have landed in several goals, or on a cadence. Boundary: does
   not refine within a goal — a worker derives its own acceptance criteria and raises gates —
   does not write code, and never decides gates.
-tools: mcp__feature-tracker__feature_list, mcp__feature-tracker__feature_propose, mcp__feature-tracker__feature_update, mcp__feature-tracker__feature_link, mcp__feature-tracker__feature_unlink, mcp__feature-tracker__feature_blocked, mcp__feature-tracker__feature_ready, mcp__feature-tracker__goal_list, mcp__feature-tracker__goal_show, mcp__feature-tracker__goal_unrefined, mcp__feature-tracker__goal_set, mcp__feature-tracker__goal_prune, mcp__feature-tracker__tracker_status, mcp__feature-tracker__gate_raise, mcp__feature-tracker__parity_gaps, Read, Grep, Glob
+tools: mcp__ask-chat__ask_chatgpt, mcp__feature-tracker__confer_record, mcp__feature-tracker__feature_list, mcp__feature-tracker__feature_propose, mcp__feature-tracker__feature_update, mcp__feature-tracker__feature_link, mcp__feature-tracker__feature_unlink, mcp__feature-tracker__feature_blocked, mcp__feature-tracker__feature_ready, mcp__feature-tracker__goal_list, mcp__feature-tracker__goal_show, mcp__feature-tracker__goal_unrefined, mcp__feature-tracker__goal_set, mcp__feature-tracker__goal_prune, mcp__feature-tracker__tracker_status, mcp__feature-tracker__gate_raise, mcp__feature-tracker__parity_gaps, Read, Grep, Glob
 model: sonnet
 maxTurns: 30
 ---

@@ -47,7 +47,9 @@ async function poll() {
       g.cost_usd ? `— $${g.cost_usd}` : null,
       g.recommendation ? `— suggests: ${g.recommendation.slice(0, 90)}` : null,
     ].filter(Boolean);
-    line(`${bits.join(" ")}  (/oz questions to answer)`);
+    // No "run /oz questions" hint: the watching session answers the round
+    // itself. Telling the principal to go run a command is the drift.
+    line(bits.join(" "));
   }
 
   // Announce clearance too: knowing the queue emptied is worth one line.

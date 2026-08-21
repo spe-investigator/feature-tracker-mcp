@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { dbFor } from "./db.js";
 import { gitContext, projectSlug, type GitContext } from "./git.js";
+import * as confer from "./confer.js";
 
 export interface Ctx {
 	pool: pg.Pool;
@@ -273,6 +274,21 @@ export async function update(
 		const before = await client.query("select * from feature where id = $1", [id]);
 		if (before.rowCount === 0) throw new Error(`No such feature: ${id}`);
 
+		// Done is the claim that costs most to be wrong about, and it is the one
+		// an unattended worker makes about its own work. The diff must have been
+		// through a peer first, checked against the database rather than taken as
+		// an argument here -- so the review is its own recorded act, not a
+		// sentence a worker can add to the call that marks its work complete.
+		if (patch.status === "done" && (await confer.conferralRequired(ctx))) {
+			if (!(await confer.diffReviewed(ctx, id))) {
+				throw new Error(
+					`${id} cannot be marked done: its diff has not been through a peer. Put the actual ` +
+						`diff to the peer, work through what it raises, incorporate what holds, and record ` +
+						`that with confer_record(subject_kind:'diff', subject_id:'${id}'). Then mark it done.`,
+				);
+			}
+		}
+
 		await client.query(
 			`update feature set
 			   status   = coalesce($2, status),
@@ -312,6 +328,27 @@ export async function history(ctx: Ctx, id?: string, limit = 50) {
 	return rows.rows;
 }
 
+/**
+ * Gate kinds that stay the principal's however well the pair agrees.
+ *
+ * Two models concurring is not authorisation to spend someone's money, and it
+ * is not consent to do something with no undo. Both are covered by standing
+ * rules that a conferral does not get to override, so the classification is
+ * made here rather than left to the judgement of the session raising the gate.
+ */
+const ALWAYS_HARD = ["spend", "irreversible"];
+
+/**
+ * Raises a gate, and decides whether the principal ever sees it.
+ *
+ * A soft gate is a fork two specialists can settle, so it must arrive having
+ * been through them: raising one with no conferral is refused, because that is
+ * exactly the habit -- escalate rather than think -- that made the queue
+ * unreadable. If the loop converged, the gate is closed as 'settled' and the
+ * principal is never interrupted. If it did not, the gate is promoted to hard
+ * and carries both positions and the round count, so the question arrives with
+ * the argument already had rather than cold.
+ */
 export async function raiseGate(
 	ctx: Ctx,
 	input: {
@@ -324,26 +361,115 @@ export async function raiseGate(
 		blocks?: string[];
 		options?: string;
 		recommendation?: string;
+		conferral?: confer.ConferralInput;
 	},
 ) {
-	const row = await ctx.pool.query<{ id: string }>(
-		`insert into gate (kind, question, context, cost_usd, raised_by, goal, blocks, options, recommendation, git_commit, cwd)
-		 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-		[
-			input.kind,
-			input.question,
-			input.context ?? null,
-			input.costUsd ?? null,
-			input.actor ?? "unknown",
-			input.goal ?? null,
-			input.blocks ?? null,
-			input.options ?? null,
-			input.recommendation ?? null,
-			ctx.git.commit,
-			ctx.git.root,
-		],
+	const forcedHard = ALWAYS_HARD.includes(input.kind);
+	const c = input.conferral;
+	const required = await confer.conferralRequired(ctx);
+
+	if (!forcedHard && required && !c) {
+		throw new Error(
+			`A '${input.kind}' gate is soft: work it through with the peer before raising it. Put ` +
+				`the options and your recommendation to it, settle whatever context it says it lacked, ` +
+				`and keep going while it is still converging. Record that exchange here as 'conferral'. ` +
+				`If it converged, this closes without troubling the principal; if it stalemated or ` +
+				`regressed, say so and it is promoted to them with both positions attached.`,
+		);
+	}
+
+	const converged = c ? confer.settled(c.outcome) : false;
+	const cls = forcedHard || !converged ? "hard" : "soft";
+	const status = cls === "soft" ? "settled" : "pending";
+	const promoted =
+		forcedHard && c
+			? `${input.kind} gates are always the principal's, regardless of agreement`
+			: c && !converged
+				? `conferral ended in ${c.outcome} after ${c.rounds} round(s)`
+				: null;
+
+	const client = await ctx.pool.connect();
+	try {
+		await client.query("begin");
+
+		let conferralId: number | null = null;
+		if (c) {
+			// Recorded verbatim whatever the outcome -- an unsettled exchange is
+			// the most useful thing the principal can be handed, so it must not be
+			// filtered out by the validation that guards work product.
+			conferralId = await confer.record(client, ctx, "gate", "pending", c);
+		}
+
+		const row = await client.query<{ id: string }>(
+			`insert into gate (kind, question, context, cost_usd, raised_by, goal, blocks, options,
+			                   recommendation, git_commit, cwd, class, status, conferral_id,
+			                   promoted_reason, decided_at, decision_note)
+			 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning id`,
+			[
+				input.kind,
+				input.question,
+				input.context ?? null,
+				input.costUsd ?? null,
+				input.actor ?? "unknown",
+				input.goal ?? null,
+				input.blocks ?? null,
+				input.options ?? null,
+				input.recommendation ?? null,
+				ctx.git.commit,
+				ctx.git.root,
+				cls,
+				status,
+				conferralId,
+				promoted,
+				status === "settled" ? new Date() : null,
+				status === "settled" ? `settled by Claude and ${c?.peer ?? "peer"}: ${c?.resolution}` : null,
+			],
+		);
+
+		if (conferralId !== null) {
+			await client.query("update conferral set subject_id = $1 where id = $2", [
+				String(row.rows[0].id),
+				conferralId,
+			]);
+		}
+
+		await client.query("commit");
+		return {
+			id: row.rows[0].id,
+			class: cls,
+			status,
+			reaches_principal: status === "pending",
+			promoted_reason: promoted,
+			note:
+				status === "settled"
+					? "Settled by the pair. Recorded, reopenable with gate_reopen, and not put to the principal."
+					: "This one is the principal's. It will appear in the next question round.",
+		};
+	} catch (error) {
+		await client.query("rollback").catch(() => undefined);
+		throw error;
+	} finally {
+		client.release();
+	}
+}
+
+/**
+ * Reopens a gate the pair settled.
+ *
+ * Auto-settling is only safe because it is reversible. Two models can be
+ * confidently wrong together, and the principal finding that out later needs a
+ * way to pull the decision back rather than an argument about why it was fine.
+ */
+export async function reopenGate(ctx: Ctx, id: number, note?: string) {
+	const row = await ctx.pool.query(
+		`update gate set status = 'pending', class = 'hard', decided_at = null,
+		        promoted_reason = coalesce($2, 'reopened by the principal')
+		  where id = $1 and status = 'settled'
+		  returning id, kind, question, decision_note as was_settled_as`,
+		[id, note ?? null],
 	);
-	return { id: row.rows[0].id };
+	if (row.rowCount === 0) throw new Error(`Gate ${id} was not settled by the pair, so there is nothing to reopen.`);
+	return { ...row.rows[0], now: "pending — it will appear in the next question round" };
 }
 
 /**
@@ -359,11 +485,26 @@ export async function gateQueue(ctx: Ctx, goal?: string) {
 	const rows = await ctx.pool.query(
 		`select g.id, g.kind, g.question, g.context, g.options, g.recommendation,
 		        g.cost_usd, g.goal, g.blocks, g.raised_by, g.raised_at, g.asked_count,
+		        g.promoted_reason,
 		        round(extract(epoch from (now() - g.raised_at))/3600.0, 1)::float8 as age_hours,
-		        coalesce(array_length(g.blocks, 1), 0) as blocking
+		        coalesce(array_length(g.blocks, 1), 0) as blocking,
+		        c.peer, c.rounds, c.outcome as conferral_outcome,
+		        c.claude_position, c.peer_position, c.lacked
 		   from gate g
+		   left join conferral c on c.id = g.conferral_id
 		  where g.status = 'pending' and ($1::text is null or g.goal = $1)
 		  order by g.raised_at asc`,
+		[goal ?? null],
+	);
+	// What the pair closed since the principal last looked. Not asked, but shown:
+	// decisions taken on their behalf must be visible, or 'settled' becomes
+	// indistinguishable from 'never surfaced'.
+	const settledRecently = await ctx.pool.query(
+		`select g.id, g.kind, g.question, g.decision_note, g.decided_at, c.peer, c.rounds
+		   from gate g left join conferral c on c.id = g.conferral_id
+		  where g.status = 'settled' and ($1::text is null or g.goal = $1)
+		    and g.decided_at > now() - interval '7 days'
+		  order by g.decided_at desc`,
 		[goal ?? null],
 	);
 	if (rows.rowCount) {
@@ -376,6 +517,10 @@ export async function gateQueue(ctx: Ctx, goal?: string) {
 		pending: rows.rowCount ?? 0,
 		oldest_hours: rows.rows[0]?.age_hours ?? null,
 		gates: rows.rows,
+		settled_by_the_pair: settledRecently.rows,
+		note:
+			`${rows.rowCount ?? 0} needing you; ${settledRecently.rowCount ?? 0} settled by Claude and ` +
+			`the peer in the last 7 days — shown, not asked. Pull any of them back with gate_reopen.`,
 	};
 }
 
@@ -482,8 +627,15 @@ export interface CheckpointItem {
 export async function checkpoint(
 	ctx: Ctx,
 	items: CheckpointItem[],
-	opts: { goal?: string; note?: string; actor?: string } = {},
+	opts: { goal?: string; note?: string; actor?: string; conferral?: confer.ConferralInput } = {},
 ) {
+	// One conferral for the sitting, not one per item. A design session is
+	// argued as a whole -- whether the pieces fit, what it left out -- and that
+	// argument does not decompose into an item-by-item review.
+	const c = (await confer.conferralRequired(ctx))
+		? await confer.validate(ctx, opts.conferral, "Recording a design checkpoint")
+		: opts.conferral;
+
 	const client = await ctx.pool.connect();
 	const recorded: { id: string; title: string; kind: string }[] = [];
 	const duplicates: { title: string; existing: string }[] = [];
@@ -494,6 +646,7 @@ export async function checkpoint(
 			[opts.goal ?? null, opts.note ?? null, opts.actor ?? "unknown", ctx.git.commit],
 		);
 		const checkpointId = cp.rows[0].id;
+		if (c) await confer.record(client, ctx, "checkpoint", String(checkpointId), c);
 
 		for (const item of items) {
 			const similar = await findSimilar(ctx, item.title);

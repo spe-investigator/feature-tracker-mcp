@@ -408,6 +408,119 @@ alter table goal add column if not exists doc_ref        text;
 alter table goal add column if not exists refined_commit text;
 
 
+-- ------------------------------------------------------ conferral as a record
+-- Claude reasoning alone is the failure this exists to stop. Not because the
+-- reasoning is bad, but because a single reasoner has no way to discover its own
+-- blind spot, and the principal is not always able to supply one -- delegating a
+-- derivation they cannot check is the whole reason the peer channel was built.
+--
+-- A conferral is an EXCHANGE, not a verdict. It runs rounds until it converges
+-- or demonstrably will not, and the outcome is what decides whether the
+-- principal ever sees the question. The framing is kept verbatim across rounds
+-- because the framing is where steering hides: a peer fed a leading question
+-- agrees, and without the framing on record that is indistinguishable from
+-- independent agreement.
+create table if not exists conferral (
+  id              bigserial primary key,
+  subject_kind    text not null
+                    check (subject_kind in ('goal','feature','gate','study','checkpoint','diff')),
+  subject_id      text not null,
+  peer            text not null,
+  thread_id       text,
+  rounds          int not null default 1 check (rounds >= 1),
+  outcome         text not null
+                    check (outcome in ('converged','converged_after_revision',
+                                       'stalemate','regression','unresolved_context')),
+  asked           text not null,
+  claude_position text,
+  peer_position   text not null,
+  resolution      text,
+  incorporated    text,
+  lacked          text,
+  at              timestamptz not null default now(),
+  actor           text,
+  git_commit      text,
+
+  -- A convergence with nothing settled is not a convergence.
+  constraint conferral_resolution_required
+    check (outcome not in ('converged','converged_after_revision') or resolution is not null),
+
+  -- The one that does the real work. "Chat disagreed" logged beside an unchanged
+  -- draft is the failure mode this whole mechanism exists to prevent: feedback
+  -- that is recorded rather than incorporated changes nothing and reads as
+  -- diligence. If the peer moved Claude, what moved must be stated.
+  constraint conferral_incorporation_required
+    check (outcome <> 'converged_after_revision' or incorporated is not null),
+
+  -- Stalemate and regression are terminations, not conclusions. They carry no
+  -- resolution by definition, and must state what the peer held instead.
+  constraint conferral_dissent_has_position
+    check (outcome not in ('stalemate','regression') or length(peer_position) > 0)
+);
+
+create index if not exists conferral_subject_idx
+  on conferral (subject_kind, subject_id, at desc);
+create index if not exists conferral_unsettled_idx
+  on conferral (outcome, at desc)
+  where outcome in ('stalemate','regression','unresolved_context');
+
+-- ------------------------------------------------------- soft and hard gates
+-- Most forks two specialists hit are settleable between them. Sending those to
+-- the principal is what made the queue unreadable in the first place: the
+-- decisions that genuinely need a human were buried in ones that did not.
+--
+-- A soft gate is raised INTO the conferral loop and closed by the pair. It
+-- reaches the principal only when the loop terminates without converging --
+-- stalemate, regression, or context that cannot be supplied -- at which point it
+-- is promoted, and arrives carrying both positions and the round count so the
+-- question is not asked cold.
+--
+-- spend and irreversible are hard regardless of how well the pair agrees. Two
+-- models concurring is not authorisation to spend someone's money or to take an
+-- action with no undo, and a conferral loop does not override a standing rule.
+alter table gate add column if not exists class text not null default 'soft';
+alter table gate add column if not exists conferral_id bigint;
+alter table gate add column if not exists promoted_reason text;
+
+do $$
+begin
+  alter table gate add constraint gate_class_check check (class in ('soft','hard'));
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter table gate add constraint gate_conferral_fk
+    foreign key (conferral_id) references conferral(id);
+exception when duplicate_object then null;
+end $$;
+
+-- 'settled' is the pair closing it; 'approved'/'rejected' stay the principal's.
+-- Keeping them distinct is what makes the audit trail answer "who decided this".
+do $$
+begin
+  alter table gate drop constraint if exists gate_status_check;
+  alter table gate add constraint gate_status_check
+    check (status in ('pending','approved','rejected','settled'));
+exception when others then null;
+end $$;
+
+create index if not exists gate_class_idx on gate (class, status, raised_at);
+
+-- Gates raised before conferral was required were never through a peer, so
+-- 'soft' would misdescribe them: soft means the pair settled it, and nothing
+-- settled these. The invariant holds permanently, not just at migration --
+-- a genuinely soft gate always carries the conferral that closed it.
+update gate set class = 'hard' where conferral_id is null and class = 'soft';
+
+
+insert into setting (key, value) values
+  ('require_conferral',    'true'),
+  ('conferral_round_cap',  '4'),
+  ('default_peer',         'chatgpt')
+on conflict (key) do nothing;
+
+
 -- A design session's checkpoint: everything agreed in one sitting, recorded
 -- together so the batch is recoverable as a unit rather than as scattered rows.
 create table if not exists checkpoint (

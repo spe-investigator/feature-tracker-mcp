@@ -23,6 +23,9 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz watch` | Keep this session alerted when a question is raised |
 | `/oz gates` | Decisions awaiting the principal |
 | `/oz approve <id> [note]` / `/oz reject <id> [note]` | Decide a gate |
+| `/oz reopen <id>` | Pull back a gate Claude and the peer settled |
+| `/oz confer <kind> <id>` | Record an exchange with the peer — required before a feature is done |
+| `/oz confer digest` | Where the peer changed the answer, and where it could not settle one |
 | `/oz parity [goal]` | Coverage gaps by dimension |
 | `/oz cover <id> <dimension> <state>` | Record a dimension as satisfied, missing or partial |
 | `/oz goals` | Goals: priority, parallelism caps, counts |
@@ -86,6 +89,69 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 A dump is verified by reading it back: the expected tables must be present and the file must be non-trivial. An unverified dump is a file, not a backup — `pg_dump` can exit zero having written almost nothing.
 
 **Restores are announced, never quiet.** `db_restore` refuses without `confirm: true`, and the safety backup it takes first is reported in the result, including when the restore then fails partway.
+
+## The peer — the second party in every judgement
+
+**Claude does not reason alone in this system.** Not because the reasoning is bad, but because one reasoner cannot find its own blind spot, and the principal cannot always supply one: when the question is a derivation they would have to take on trust, asking them is not review, it is handing over an unread liability. That is the problem the `ask-chat`, `ask-claude` and `ask-deepseek` channels were built to solve, and oz now depends on them rather than mentioning them.
+
+**oz refuses work product with no conferral attached.** Goals, features, studies, checkpoints and finished code all require one. This is enforced by the tools, not requested by this document, and the reason is on the record: the `actor` field has accepted the value `chat` since the first commit and has never once held it. Prose that recommends conferral gets skipped.
+
+### The loop
+
+It is a conversation, not a single shot. Same algorithm the `ask-*` skills describe:
+
+1. **Put your actual draft and your actual reasoning to the peer** — at full technical depth, especially the parts you are least sure of. Explaining down wastes the channel.
+2. **Settle what it says it lacked.** Every reply states whether its context was sufficient. Supply what it names and continue the thread. Skipping this is how a confident, wrong answer gets through.
+3. **Check what it asserts.** It will name files, symbols and flags that do not exist.
+4. **Say where you disagree.** A conferral where one side defers is worthless.
+5. **Keep going while it is still converging.** A genuine disagreement worth one more round is worth having.
+6. **Stop when you are going in circles** — and record that honestly.
+
+### How it ends, and who hears about it
+
+| Outcome | Meaning | Consequence |
+|---|---|---|
+| `converged` | Both landed in the same place | Recorded. The principal is not involved |
+| `converged_after_revision` | The peer moved you, **and you applied the change** | Recorded with what changed. The principal is not involved |
+| `stalemate` | Circling the same ground, or past the round cap | **Hard gate — the principal's** |
+| `regression` | A round contradicted what both had settled earlier | **Hard gate — the principal's** |
+| `unresolved_context` | It named something it needed that cannot be supplied | **Hard gate — the principal's** |
+
+**Incorporate; do not merely log.** `converged_after_revision` means the goal statement, the acceptance criteria, the falsifier were *revised* and the revised version is what you record. The tool refuses the outcome unless you state what was incorporated. Feedback filed beside an unchanged draft changes nothing and reads as diligence — that is the specific failure this exists to prevent.
+
+**Record your framing verbatim, in `asked`.** Not a summary of it. You choose what the peer sees, so you can produce agreement by asking a leading question, and from the outside that is indistinguishable from independent agreement. The framing on the record is what makes it distinguishable. Record `lacked` for the same reason.
+
+### Soft and hard gates
+
+**A soft gate never reaches the principal.** It is a fork two specialists can settle, so it is raised *into the loop*: `gate_raise` refuses an `architectural` or `install` gate that arrives without a conferral, because escalating rather than thinking is exactly what made the queue unreadable. A converged conferral closes it as `settled` — logged, visible in the next question round as decided-not-asked, and reopenable with `gate_reopen`.
+
+**`spend` and `irreversible` gates are always hard.** Two models agreeing is not authorisation to spend the principal's money, and it is not consent to do something with no undo. A conferral does not override a standing rule.
+
+**A hard gate arrives with the argument already had** — both positions, the round count, and why the loop failed. The principal is answering the residue where two specialists genuinely disagree, which is where their judgement is the thing that is actually needed.
+
+### Who drafts
+
+The peer is a checker in most places and the **author** in one.
+
+| Activity | Primary | Checker |
+|---|---|---|
+| `study_design` — method, decisive evidence, falsifier | **peer** | Claude |
+| Anything turning on mathematics or a derivation | **peer** | Claude |
+| `goal_refine` / `feature_refine` — drafting from documents | Claude | peer |
+| `checkpoint` — a design session's output | Claude | peer |
+| A finished diff | Claude | peer |
+
+**Pre-registration is the peer's to write.** A method is attacked best by whoever did not write it, and the falsifier — how would my expected answer be wrong — is precisely the question a single reasoner is least able to ask itself.
+
+### Code
+
+**A feature cannot reach `done` until its diff has been through a peer.** Checked against the database, not taken as an argument: record the review first with `confer_record(subject_kind: 'diff', subject_id: <id>)`, then mark it done. A worker cannot review its own work and close it in the same call, which is the point — `done` is the claim that costs most to be wrong about and the one an unattended worker makes about itself.
+
+Put the **actual diff** to the peer, not a description of it.
+
+### Reporting
+
+`confer_digest` shows where the peer changed the answer and where it could not settle something. Report both. Showing only the first would make the channel unfalsifiable, and "the peer did not move the needle" is a real and useful outcome.
 
 ## Agents
 
@@ -209,7 +275,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 53 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 57 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -238,6 +304,10 @@ All 53 tools take an optional `cwd`. **Default to the session's own working dire
 | `gates` | `gate_list` |
 | `questions` | `gate_queue` then `gate_decide_batch` |
 | `approve` / `reject` | `gate_decide` |
+| `confer` (record an exchange) | `confer_record` |
+| `confer history` | `confer_history` |
+| `confer digest` | `confer_digest` |
+| `reopen` | `gate_reopen` |
 | `db backup` | `db_backup` |
 | `db backups` | `db_backups` |
 | `db restore` | `db_restore` |
@@ -252,7 +322,7 @@ Set `actor` to who is proposing: `claude`, `chat`, or `user`.
 
 ## Gates — banked, then answered in a round
 
-Gates are how unattended work reaches you **without interrupting you**. An agent that hits a fork it cannot settle raises one and takes the next item; the question waits. `/oz questions` then presents everything pending as a Q&A you answer in one sitting — semi-daily is the intended cadence.
+Gates are how unattended work reaches you **without interrupting you** — and most of them never reach you at all. An agent that hits a fork raises it into the conferral loop first; only what Claude and the peer could not settle is promoted to you. See **The peer** above for which is which. `/oz questions` then presents everything pending as a Q&A you answer in one sitting — semi-daily is the intended cadence.
 
 **Raising a gate well is most of what makes the round fast.** Every gate should carry:
 

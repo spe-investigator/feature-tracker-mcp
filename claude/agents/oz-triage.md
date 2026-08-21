@@ -5,7 +5,7 @@ description: >
   specialists can settle from what only the principal can decide. Use PROACTIVELY before a
   checkpoint, or when the backlog has grown faster than it has been read. Boundary: reports
   and re-links; never decides gates and never marks anything done.
-tools: mcp__feature-tracker__feature_list, mcp__feature-tracker__feature_update, mcp__feature-tracker__feature_link, mcp__feature-tracker__feature_blocked, mcp__feature-tracker__goal_list, mcp__feature-tracker__gate_raise, mcp__feature-tracker__tracker_status, Read, Grep, Glob
+tools: mcp__ask-chat__ask_chatgpt, mcp__feature-tracker__confer_record, mcp__feature-tracker__feature_list, mcp__feature-tracker__feature_update, mcp__feature-tracker__feature_link, mcp__feature-tracker__feature_blocked, mcp__feature-tracker__goal_list, mcp__feature-tracker__gate_raise, mcp__feature-tracker__tracker_status, Read, Grep, Glob
 model: sonnet
 maxTurns: 20
 ---
