@@ -136,12 +136,14 @@ It is a conversation, not a single shot. Same algorithm the `ask-*` skills descr
 | Channel | What it is for | Cost per call |
 |---|---|---|
 | `ask-chat` (ChatGPT/Codex) | **The default.** Derivation from documents, design argument, anything where a second specialist reading the same files is the point | Fast. Reads files itself, one pass |
-| `ask-claude` | A derivation that needs checking **line by line** — mathematics, whether a proof holds, whether an algorithm is correct | **`effort: max` and `rounds: 2` by default, timeout 600s *per round*. Budget up to 20 minutes.** |
+| `ask-claude` | A derivation that needs checking **line by line** — mathematics, whether a proof holds, whether an algorithm is correct | `effort: high`, `rounds: 2`, timeout 240s *per round*. **Budget eight minutes**, and pass `rounds: 1` to halve it |
 | `ask-deepseek` | A different training lineage, so it disagrees in different places. Reach for it when the question turns on judgement or approach rather than a derivation | `effort: max`, `rounds: 2` |
 
 **Use `ask-chat` unless you can say why not.** Goal and feature refinement is derivation from documents that already state the answer; running it through a max-effort line-by-line checker spends twenty minutes proving something that was written down. The channel is recorded per conferral, so a batch can mix them.
 
 **When you do reach for `ask-claude`, pass `rounds: 1` unless the second pass is the point.** The first round interrogates; the second deepens its own questions. For a check, one is usually enough and it halves the wall clock.
+
+**`effort: max` is a deliberate argument, not a default.** It was the default once and cost an hour on a batch that wanted one fast pass — slow enough that the call could not be told apart from a dead one. Raise it for a question that earns the wait, and say so before you make the call.
 
 **The rounds compound, and they are not the same rounds.** oz's cap of 4 counts *conferral* rounds — your exchanges. `ask-claude` runs 2 internal passes inside each one. Three conferral rounds on that channel is six max-effort runs. Watch for this before starting a loop there.
 
