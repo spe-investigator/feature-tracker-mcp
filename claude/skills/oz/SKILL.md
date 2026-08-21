@@ -20,6 +20,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz add [text]` | Record a feature, guardrail, schema change, risk or mitigation |
 | `/oz link <id> <depends-on>` | Record that one item waits for another |
 | `/oz questions` | **The question round** — every pending decision as Q&A, answered in one sitting |
+| `/oz watch` | Keep this session alerted when a question is raised |
 | `/oz gates` | Decisions awaiting the principal |
 | `/oz approve <id> [note]` / `/oz reject <id> [note]` | Decide a gate |
 | `/oz parity [goal]` | Coverage gaps by dimension |
@@ -200,6 +201,25 @@ Gates are how unattended work reaches you **without interrupting you**. An agent
 `gate_queue` orders oldest first and reports `age_hours` and `asked_count`. **A gate asked three times and still open is usually badly posed, not merely awkward** — rewrite it rather than asking a fourth time.
 
 Answer with `gate_decide_batch`. Decisions apply independently, so nine of eleven is a normal outcome and one bad id does not discard eight good answers. **Record the reasoning in `note`** — it outlives the decision, and the next person to ask the same question will find it.
+
+### `/oz watch` — being told, rather than checking
+
+Start a watcher and leave the session open; a line arrives when a question is raised, so you find out without polling.
+
+```
+Monitor(command: 'node c:/src/feature-tracker-mcp/bin/watch.mjs "<project>" 30000',
+        description: 'oz: pending questions', persistent: true)
+```
+
+It is deliberately narrow: **only things waiting on a human produce a line.** A watcher that reports activity trains you to ignore it, and then it reports nothing useful at the moment it matters. Progress belongs in `/oz standup`, which you read when you choose to.
+
+Three kinds of line, and nothing else:
+
+- **`NEW QUESTION`** — a gate was just raised, with what it blocks and the recommendation
+- **`STILL OPEN <n>h`** — re-announced every few hours (`OZ_WATCH_NAG_HOURS`, default 4), so a question raised while you were away does not sit silently after one notification
+- **`All questions answered`** — the queue emptied, which is worth exactly one line
+
+Stop it with `TaskStop`, or leave it for the session.
 
 Raise a gate rather than deciding alone when the choice is **architectural**, an **install**, a **spend**, or **irreversible**. A gate is a question the principal answers; raising one is not an admission of confusion, it is the mechanism working.
 
