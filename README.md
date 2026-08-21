@@ -9,6 +9,7 @@ This is the mechanism.
 ## Table of Contents
 
 - [Roles](#roles)
+- [What exists today](#what-exists-today)
 - [The shape](#the-shape)
 - [Verbs](#verbs)
 - [Modes](#modes)
@@ -52,9 +53,30 @@ flowchart TD
 
 Two properties do the work: **the database is the state**, so nothing depends on a model remembering; and **gates block**, so "yes, proceed" is a mechanism rather than a message you had to be present to catch.
 
+## What exists today
+
+Honest split, because the rest of this document specifies a system that is only partly built.
+
+**Working now — 8 MCP tools, verified end to end against a real database:**
+
+| Tool | Does |
+|---|---|
+| `feature_propose` | Record a feature, guardrail, schema change, risk or mitigation. Creates the category if new, allocates the id atomically, refuses likely duplicates unless forced |
+| `feature_list` | Tracked items, lowest priority first, filterable by status, category and kind |
+| `feature_update` | Change status, title, body or priority; every change lands in the history |
+| `feature_history` | The append-only record: what changed, when, by whom, against which commit |
+| `gate_raise` | Queue a decision the session must not take alone — architectural, install, spend, irreversible |
+| `gate_list` | Decisions awaiting a human. Read-only |
+| `gate_decide` | Approve or reject, unblocking the session that raised it |
+| `tracker_status` | Counts by status and category, pending gates, and which tree was read |
+
+**Specified but not built:** every slash command in the next section, continuous capture, the execution loop, and the generator that renders the markdown tracker back out of the database.
+
+**Verified against a real project.** 75 features imported from an existing 387-line markdown tracker with every id preserved — `DIP-16`, `GLG-1`, `UA-11` and the rest still resolve, because they are cited in commit messages and worktree names and reallocating them would orphan that history. Category counters were advanced past the highest imported id, so nothing already in use can be handed out again.
+
 ## Verbs
 
-Each is a skill, so each is also a slash command.
+Each is a skill, so each is also a slash command. **None of these are built yet** — they are the intended surface over the tools above.
 
 | Verb | Does |
 |---|---|

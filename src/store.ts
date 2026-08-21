@@ -182,6 +182,68 @@ export async function propose(ctx: Ctx, input: ProposeInput) {
 	}
 }
 
+/**
+ * Inserts a feature under an id that already exists in the world.
+ *
+ * Ids like DIP-16 and GLG-1 are cited in commit messages and worktree names, so
+ * importing an existing tracker must preserve them. Allocating fresh ones would
+ * orphan every commit that names one. The category counter is then advanced
+ * past the highest imported number, so ids handed out later cannot collide with
+ * ids already in use.
+ */
+export async function importFeature(
+	ctx: Ctx,
+	input: {
+		id: string;
+		categoryName: string;
+		prefix: string;
+		seq: number;
+		title: string;
+		body?: string;
+		kind?: string;
+		status: string;
+	},
+) {
+	const client = await ctx.pool.connect();
+	try {
+		await client.query("begin");
+		await client.query(
+			`insert into category (name, prefix) values ($1, $2)
+			 on conflict (name) do nothing`,
+			[input.categoryName, input.prefix],
+		);
+		const cat = await client.query<{ id: number }>(
+			"select id from category where name = $1",
+			[input.categoryName],
+		);
+		const categoryId = cat.rows[0].id;
+
+		await client.query(
+			`insert into feature (id, category_id, seq, title, body, kind, status)
+			 values ($1,$2,$3,$4,$5,coalesce($6,'feature'),$7)
+			 on conflict (id) do update set
+			   title = excluded.title, body = excluded.body, status = excluded.status`,
+			[input.id, categoryId, input.seq, input.title, input.body ?? null, input.kind ?? null, input.status],
+		);
+
+		await client.query(
+			"update category set next_seq = greatest(next_seq, $2) where id = $1",
+			[categoryId, input.seq + 1],
+		);
+
+		await record(client, ctx, input.id, "imported", "import", {
+			source: "docs/feature_tracking.md",
+		});
+		await client.query("commit");
+		return { id: input.id };
+	} catch (error) {
+		await client.query("rollback").catch(() => undefined);
+		throw error;
+	} finally {
+		client.release();
+	}
+}
+
 export async function list(
 	ctx: Ctx,
 	filter: { status?: string; category?: string; kind?: string; limit?: number },
