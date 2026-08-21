@@ -214,6 +214,79 @@ export async function refineGoal(
 	return row.rows[0];
 }
 
+/** Derives an id prefix the same way feature_propose does, so both agree. */
+function prefixFor(name: string): string {
+	const cleaned = name.trim();
+	if (/^[A-Za-z0-9]{1,6}$/.test(cleaned)) return cleaned.toUpperCase();
+	const initials = cleaned
+		.split(/[^A-Za-z0-9]+/)
+		.filter(Boolean)
+		.map((w) => w[0])
+		.join("")
+		.toUpperCase();
+	return (initials || cleaned.replace(/[^A-Za-z0-9]/g, "")).slice(0, 6).toUpperCase();
+}
+
+/**
+ * Creates a goal that does not exist yet, so a definition session can name it
+ * at the end rather than requiring an identifier before anyone knows what the
+ * thing is. Returns whether it was created, because the two conversations
+ * differ afterwards: a newly defined goal has no items to reconcile, while a
+ * refined one does.
+ */
+export async function defineGoal(ctx: Ctx, name: string) {
+	const existing = await ctx.pool.query("select name from goal where name = $1", [name]);
+	if (existing.rowCount) return { name, created: false as const };
+
+	let prefix = prefixFor(name);
+	for (let n = 2; ; n++) {
+		const clash = await ctx.pool.query("select 1 from goal where prefix = $1", [prefix]);
+		if (clash.rowCount === 0) break;
+		prefix = `${prefixFor(name).slice(0, 4)}${n}`;
+	}
+	await ctx.pool.query("insert into goal (name, prefix) values ($1,$2)", [name, prefix]);
+	return { name, prefix, created: true as const };
+}
+
+/**
+ * Items filed under a goal, for re-testing membership after its objective is
+ * agreed. The 75 imported features inherited their goal from which markdown
+ * heading they sat under -- a filing location, not a judgement that the item
+ * serves the objective. Nothing tested that, because at import time goals had
+ * no objective to test against.
+ */
+export async function goalMembership(ctx: Ctx, name: string) {
+	const rows = await ctx.pool.query(
+		`select f.id, f.title, f.kind, f.status
+		   from feature f join goal g on g.id = f.goal_id
+		  where g.name = $1 and f.status <> 'dropped'
+		  order by f.id`,
+		[name],
+	);
+	return rows.rows;
+}
+
+/** Moves a feature to another goal. The id never changes, so citations survive. */
+export async function reassign(ctx: Ctx, featureId: string, toGoal: string, note?: string, actor?: string) {
+	const g = await ctx.pool.query<{ id: number }>("select id from goal where name = $1", [toGoal]);
+	if (g.rowCount === 0) throw new Error(`No such goal: ${toGoal}`);
+
+	const before = await ctx.pool.query<{ name: string }>(
+		"select g.name from feature f join goal g on g.id = f.goal_id where f.id = $1",
+		[featureId],
+	);
+	if (before.rowCount === 0) throw new Error(`No such feature: ${featureId}`);
+
+	await ctx.pool.query("update feature set goal_id = $2, updated_at = now() where id = $1", [featureId, g.rows[0].id]);
+	await ctx.pool.query(
+		`insert into feature_event (feature_id, kind, actor, detail, git_commit, git_branch, git_dirty, cwd)
+		 values ($1,'reassigned',$2,$3,$4,$5,$6,$7)`,
+		[featureId, actor ?? "unknown", JSON.stringify({ from: before.rows[0].name, to: toGoal, note: note ?? null }),
+		 ctx.git.commit, ctx.git.branch, ctx.git.dirty, ctx.git.root],
+	);
+	return { feature: featureId, from: before.rows[0].name, to: toGoal };
+}
+
 /** One goal in full, with what it holds — what a worker should read before starting. */
 export async function showGoal(ctx: Ctx, name: string) {
 	const g = await ctx.pool.query("select * from goal where name = $1", [name]);

@@ -36,7 +36,8 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
 | `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
 | `/oz stop` | Finish the current step everywhere and stop |
-| `/oz goal <name>` | Interactive: work out what a goal is actually for, ending in consensus |
+| `/oz goal` | Interactive: **define a new goal**. The conversation produces the name |
+| `/oz goal <name>` | Interactive: **refine an existing goal**, then re-test what is filed under it |
 | `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
 | `/oz study <question>` | Investigate in depth; deliverable is a document and a recommendation |
 | `/oz scan <dimension>` | Run the cheap probe and record parity — `documentation` or `code` |
@@ -97,9 +98,15 @@ The checkpoint takes **everything the session produced, not just the features**:
 
 One call, one transaction, one grouping id — so the batch is recoverable as a unit and you can tell later which rows came from that sitting. Duplicates are reported rather than skipped, and "three of your fourteen already exist" is information the session should see.
 
-### `/oz goal` — refining the objective
+### `/oz goal` — defining and refining
 
-**The two interactive sessions are `/oz goal` and `/oz design`.** Both are conversations with the principal that run until consensus and then record once. Everything else in oz is derivable work.
+**One command, two conversations, distinguished by whether you name a goal.**
+
+**`/oz goal`** with no name **defines** one. Do not ask for an identifier up front — nobody should have to name a thing before working out what it is. The name falls out of the conversation, and `goal_define` records it at the end, followed by `goal_refine`.
+
+**`/oz goal <name>`** **refines** an existing one, and carries an obligation definition does not: once the objective is agreed, **re-test what is already filed under it** with `goal_membership`. Anything that does not serve the objective, or falls inside the non-goals, moves with `feature_reassign` — the id never changes, so commit messages and worktree names still resolve, and the move is recorded with its reason.
+
+That re-test is not housekeeping. The imported features inherited their goal from **which document heading they sat under** — a filing location, not a judgement that the item serves the objective, because at import time there was no objective to test against. A goal statement that is never checked against its own backlog describes an intention rather than the work.
 
 A goal with only a name and a priority is a filing label. Nothing in it says what is being attempted, so a worker cannot tell whether the feature it is about to build serves the goal or merely sits under it — and an autonomous system is then ordering work it does not understand.
 
@@ -139,7 +146,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 37 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 40 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -150,7 +157,8 @@ All 37 tools take an optional `cwd`. **Default to the session's own working dire
 | `parity` | `parity_gaps` |
 | `cover` | `parity_set` |
 | `goals` | `goal_list` / `goal_set` |
-| `goal <name>` | `goal_show` then `goal_refine` (once, at consensus) |
+| `goal` (define) | `goal_define` then `goal_refine`, both at consensus |
+| `goal <name>` (refine) | `goal_show` → `goal_refine` → `goal_membership` → `feature_reassign` |
 | `prune` | `goal_prune` |
 | `status` | `tracker_status` |
 | `table` | `feature_list` |

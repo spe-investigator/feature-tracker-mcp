@@ -944,6 +944,71 @@ server.registerTool(
 	},
 );
 
+server.registerTool(
+	"goal_define",
+	{
+		description:
+			"Create a goal that does not exist yet, at the END of a definition session. The name comes " +
+			"out of the conversation rather than going into it — nobody should have to invent an " +
+			"identifier before working out what the thing is. Follow immediately with goal_refine to " +
+			"record its objective. Check goal_list first: a near-duplicate goal fragments the queue.",
+		inputSchema: { name: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.defineGoal(ctx, a.name)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"goal_membership",
+	{
+		description:
+			"Everything filed under a goal, for re-testing membership once its objective is agreed. " +
+			"Imported features inherited their goal from which document heading they sat under — a " +
+			"filing location, not a judgement that the item serves the objective, because at import " +
+			"time there was no objective to test against. Run this after refining a goal that already " +
+			"holds work.",
+		inputSchema: { name: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.goalMembership(ctx, a.name)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_reassign",
+	{
+		description:
+			"Move a feature to a different goal. The id never changes, so anything citing it in a " +
+			"commit message or worktree name still resolves; the move is recorded in the history with " +
+			"its reason. Use when a refined objective shows an item does not belong where it was filed.",
+		inputSchema: {
+			id: z.string(),
+			goal: z.string().describe("The goal it should belong to."),
+			note: z.string().optional().describe("Why it does not belong where it was."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await manage.reassign(ctx, a.id, a.goal, a.note, a.actor)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
 async function main() {
 	await server.connect(new StdioServerTransport());
 	console.error("feature-tracker MCP server running on stdio");
