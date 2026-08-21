@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import * as backup from "./backup.js";
 import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
@@ -1312,6 +1313,65 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await manage.unrefinedFeatures(ctx, a.goal, a.limit)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"db_backup",
+	{
+		description:
+			"Dump the project's tracker to .oz/backups and verify it. Take one before any bulk change — " +
+			"a refine pass, a restore, a migration. A dump restores anywhere, unlike a copy of the data " +
+			"directory, and the dump is checked before being reported as a backup: an unverified backup " +
+			"is a file, not a backup.",
+		inputSchema: {
+			label: z.string().optional().describe("Why it was taken, e.g. 'pre-refine'."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await backup.backup(ctx, a.label)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"db_backups",
+	{
+		description: "Backups on disk, newest first.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await backup.list(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"db_restore",
+	{
+		description:
+			"Restore a backup over the live tracker. DESTRUCTIVE and irreversible: it takes a safety " +
+			"backup first and refuses without confirm: true. Restoring the wrong file over a working " +
+			"tracker is the mistake with no undo.",
+		inputSchema: {
+			name: z.string().describe("The backup filename, from db_backups."),
+			confirm: z.boolean().describe("Must be true. This overwrites everything currently tracked."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await backup.restore(ctx, a.name, a.confirm)));
 		} catch (e) {
 			return fail(e);
 		}

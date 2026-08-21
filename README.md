@@ -67,6 +67,7 @@ Driven through the `/oz` skill.
 | `/oz status` · `/oz table` · `/oz history` | Counts, items, the append-only record |
 | `/oz parity [goal]` · `/oz scan <dimension>` | Coverage, and the cheap probe that populates it |
 | `/oz goals` · `/oz prune` | Goals and hygiene |
+| `/oz db backup` · `/oz db backups` · `/oz db restore` | Dump, list, and restore the tracker — take one before any bulk pass |
 
 ## Agents
 
@@ -109,6 +110,10 @@ Builds, copies the `/oz` skill and the agents into `~/.claude`, and registers th
 **Studies are pre-registered.** Method, decisive evidence and falsifier are recorded before execution, because a method chosen after seeing the data can be selected for the answer it produces. Revisions are counted rather than silent.
 
 **Thresholds are measured, not guessed.** Duplicate detection uses trigram similarity at 0.30 — real restatements score 0.45–0.63, unrelated titles under 0.10, and an initial guess of 0.45 let a genuine duplicate through at 0.449.
+
+**Backups are verified, not just written.** A dump is read back before it is reported as taken — the expected tables must be present and the file non-trivial. `pg_dump` can exit zero having written almost nothing, and an unverified dump is a file rather than a backup.
+
+**The schema has no migrations.** All DDL lives in `src/db.ts` as idempotent statements applied on every connect, so a schema change ships with the code that needs it and lands the moment any session connects. The cost is that nothing records *when* a change landed, there is no down-migration, and anything destructive — dropping a column, narrowing a type — has no safe expression in this pattern and needs a real migration path first.
 
 ## What is not built
 

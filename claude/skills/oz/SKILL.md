@@ -73,6 +73,20 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz prune` | Goals holding nothing. Dry run unless told to apply |
 | `/oz help` | This list, plus what is and is not built |
 
+### The database itself
+
+| Command | Does |
+|---|---|
+| `/oz db backup [label]` | Dump the tracker to `.oz/backups`, **verified before it is reported as taken** |
+| `/oz db backups` | What has been taken, newest first, with sizes |
+| `/oz db restore <name>` | Overwrite the live tracker from a dump. Takes a safety backup first and refuses without explicit confirmation |
+
+**Take one before anything bulk** — a refine pass over every goal, a batch reassignment, a prune that will apply. Those are the operations that rewrite many rows on one call, and the tracker has no undo.
+
+A dump is verified by reading it back: the expected tables must be present and the file must be non-trivial. An unverified dump is a file, not a backup — `pg_dump` can exit zero having written almost nothing.
+
+**Restores are announced, never quiet.** `db_restore` refuses without `confirm: true`, and the safety backup it takes first is reported in the result, including when the restore then fails partway.
+
 ## Agents
 
 | Agent | Runs | Does |
@@ -191,7 +205,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 47 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 53 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -220,6 +234,9 @@ All 47 tools take an optional `cwd`. **Default to the session's own working dire
 | `gates` | `gate_list` |
 | `questions` | `gate_queue` then `gate_decide_batch` |
 | `approve` / `reject` | `gate_decide` |
+| `db backup` | `db_backup` |
+| `db backups` | `db_backups` |
+| `db restore` | `db_restore` |
 
 ## Recording items — the bar
 
