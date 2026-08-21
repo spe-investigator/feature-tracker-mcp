@@ -1,0 +1,154 @@
+---
+name: oz
+description: The project's feature, parity and decision-gate tracker. Use for "/oz", "oz status", "oz table", "oz gates", "oz add", "oz help", and whenever work implies a feature, guardrail, schema change, risk or mitigation that would otherwise be lost. Backed by a per-project database in the repo's .oz folder.
+---
+
+# oz
+
+The project tracker. State lives in a Postgres database in the repo's `.oz` folder, shared by every worktree of the project, so sessions can see each other's work without talking to each other.
+
+Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
+
+## Subcommands
+
+### The ones that matter
+
+| Command | Does |
+|---|---|
+| `/oz next [goal]` | **What to work now** — not done, nothing it depends on outstanding, in priority order. Start here |
+| `/oz blocked [goal]` | What is waiting, and on what |
+| `/oz add [text]` | Record a feature, guardrail, schema change, risk or mitigation |
+| `/oz link <id> <depends-on>` | Record that one item waits for another |
+| `/oz gates` | Decisions awaiting the principal |
+| `/oz approve <id> [note]` / `/oz reject <id> [note]` | Decide a gate |
+| `/oz parity [goal]` | Coverage gaps by dimension |
+| `/oz cover <id> <dimension> <state>` | Record a dimension as satisfied, missing or partial |
+| `/oz goals` | Goals: priority, parallelism caps, counts |
+
+`/oz next` is the one a worker pulls from. **Priority order alone is not enough** — the highest-priority item is often blocked, and handing a blocked item to a worker wastes the worker.
+
+### Running work
+
+| Command | Does |
+|---|---|
+| `/oz task <goal>` | Drive that goal's features to done, in priority order, in this session |
+| `/oz start` | Spawn the backlog maintainer and a worker per goal, each in its own worktree |
+| `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
+| `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
+| `/oz stop` | Finish the current step everywhere and stop |
+| `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
+| `/oz study <question>` | Investigate in depth; deliverable is a document and a recommendation |
+| `/oz scan <dimension>` | Run the cheap probe and record parity — `documentation` or `code` |
+| `/oz workers` | Who is alive, how long since each was heard from, what each holds |
+
+**`/oz task` runs the loop here; `/oz start` spawns it elsewhere.** Use `task` when you want to watch it.
+
+### How `/oz start` works
+
+1. `goal_list` → ask which goals to work, respecting `max_parallel_goals` (default 2)
+2. For each chosen goal, create or reuse a worktree — **one per goal**, since several sessions editing one checkout collide
+3. Spawn a background session per goal:
+   `claude --bg --agent oz-worker --cwd <worktree> -p "Work goal <name> via oz."`
+4. Spawn the maintainer once: `claude --bg --agent oz-backlog`
+5. Report what was started; watch with `/oz standup` or `claude agents`
+
+**Never spawn workers without claims working** — two workers will take the same feature and you find out via a merge conflict.
+
+**Start small.** Two goals, not all of them. Compounding errors get expensive fastest when nobody is reading.
+
+### Reporting and hygiene
+
+| Command | Does |
+|---|---|
+| `/oz status` | Counts by status and goal, pending gates, which tree was read |
+| `/oz table [goal]` | Every item: id, title, kind, status, priority |
+| `/oz history [id]` | The append-only record, stamped with git commits. Omit the id for the whole project |
+| `/oz prune` | Goals holding nothing. Dry run unless told to apply |
+| `/oz help` | This list, plus what is and is not built |
+
+## Agents
+
+| Agent | Runs | Does |
+|---|---|---|
+| `oz-worker` | one per goal, own worktree | Claims the next ready feature, builds it, records evidence, releases |
+| `oz-backlog` | its own session | Expands each new gap into implied risks and dependencies; links them; keeps goals usable |
+| `oz-capture` | per turn, cheap model | Records what a turn implied that would otherwise be lost |
+| `oz-triage` | before a checkpoint | Dedups, and splits `peers` from `principal` so the human reads a short list |
+| `oz-study` | its own session, slow | Investigates, writes the document, links what it spawned and killed |
+
+**No agent may call `gate_decide`.** An agent approving its own gate makes the mechanism theatre.
+
+### `/oz design` — the checkpoint pattern
+
+**Design is invention.** It is the session for the software-design work that cannot be derived from what already exists: choosing an architecture, inventing a mechanism, deciding how a thing should fundamentally behave. It is the expensive kind of thinking, and it is the only kind that needs the principal in the room.
+
+**It is not refinement.** Filling in acceptance criteria, re-prioritising, splitting an item that turned out to be two, working out the obvious implications of a decision already taken — a worker does all of that by reasoning from what is defined, and raises a gate when it hits a fork it cannot settle. None of it needs a design session.
+
+The tell is not new-versus-edited rows. It is whether the answer was **derivable**. If a competent worker could reach it from what is already written down, it was refinement and belongs in the work itself. If it required a judgement nobody had made yet, it was design.
+
+Running a design session on derivable work is the expensive failure: it feels productive, occupies the principal, and invents nothing.
+
+1. Understand the problem — what is being attempted, what constrains it, what already exists that it must live beside
+2. Work the design out with the principal, arguing the alternatives. **Do not record anything yet** — a design under discussion is not a decision, and writing rows mid-argument fossilises positions nobody has agreed to
+3. When you reach consensus, record it in **one** `checkpoint` call
+
+The checkpoint takes **everything the session produced, not just the features**: risks noticed, data sources needed, guardrails implied, decisions taken. Use the `kind` field — `data_source` and `decision` exist for this. Give each item `acceptance` while the design is fresh; retrofitting it later is how "done" becomes a matter of opinion.
+
+One call, one transaction, one grouping id — so the batch is recoverable as a unit and you can tell later which rows came from that sitting. Duplicates are reported rather than skipped, and "three of your fourteen already exist" is information the session should see.
+
+### `/oz study`
+
+For questions that need investigating before anything can sensibly be built. Runs the `oz-study` agent, whose deliverable is a document plus a recommendation, and which links what it **spawned** and what it **killed** — `killed` matters as much, because without it the reason something was dropped disappears and it gets re-proposed by someone who never read the study.
+
+**Concluding "do not build this" is a successful study.**
+
+## Which tool backs which command
+
+All 33 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+
+| Command | Tool |
+|---|---|
+| `next` | `feature_ready` |
+| `blocked` | `feature_blocked` |
+| `add` | `feature_propose` |
+| `link` / `unlink` | `feature_link` / `feature_unlink` |
+| `parity` | `parity_gaps` |
+| `cover` | `parity_set` |
+| `goals` | `goal_list` / `goal_set` |
+| `prune` | `goal_prune` |
+| `status` | `tracker_status` |
+| `table` | `feature_list` |
+| `history` | `feature_history` |
+| `task` / `start` | `feature_ready` + `feature_claim` + `feature_release` (agents do the loop) |
+| `standup` | `standup` |
+| `pause` / `resume` / `stop` | `directive_issue`, and workers `directive_poll` / `directive_ack` |
+| `scan` | `parity_scan` |
+| `design` | `checkpoint` (one call, at the end) |
+| `study` | `study_open` / `study_outcome` / `study_conclude` |
+| `workers` | `worker_list`, fed by `worker_heartbeat` |
+| `gates` | `gate_list` |
+| `approve` / `reject` | `gate_decide` |
+
+## Recording items — the bar
+
+Only record what **would otherwise be lost**, is **actionable**, and is **not already tracked**. `feature_propose` refuses likely duplicates and hands back the candidates; when that happens, update the existing item rather than forcing a near-copy in. The failure mode this guards against is a backlog nobody reads.
+
+Every item needs a **goal** — it is how work gets picked up, and an unassigned item is one nobody owns. Use an existing goal where one fits (`/oz goals` shows them); `Miscellaneous` exists as a last resort, not a default.
+
+Set `actor` to who is proposing: `claude`, `chat`, or `user`.
+
+## Gates
+
+Raise a gate rather than deciding alone when the choice is **architectural**, an **install**, a **spend**, or **irreversible**. A gate is a question the principal answers; raising one is not an admission of confusion, it is the mechanism working.
+
+**Never approve a gate you raised.** `gate_decide` is the principal's, and an agent deciding its own gate makes the whole mechanism theatre.
+
+## Reporting counts
+
+Report progress as **two numbers, never a ratio** — `23/75, +2 done, +3 tracked`. The numerator is what converged; the denominator growing means real work was found. A percentage reads that discovery as regression and would discourage exactly the behaviour the tracker exists to produce.
+
+Say **stalled** when nothing has moved, rather than dressing activity up as progress.
+
+## When the database is down
+
+The tracker runs in Docker and starts the daemon itself if it is stopped. If it still cannot connect, say so plainly and name Docker — do not report tracker data you could not read, and do not fall back to `docs/feature_tracking.md`, which is being superseded and is now stale relative to the database.
