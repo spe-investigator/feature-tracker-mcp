@@ -7,6 +7,7 @@ import { closeAll } from "./db.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
 import * as store from "./store.js";
+import * as work from "./worker.js";
 
 const server = new McpServer({ name: "feature-tracker", version: "0.1.0" });
 
@@ -440,6 +441,175 @@ server.registerTool(
 			return await withCtx(a.cwd, async (ctx) =>
 				result(await scan.scanDimension(ctx, a.dimension, a.actor)),
 			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_claim",
+	{
+		description:
+			"Take a feature to work on, if nobody else holds it. The claim is a LEASE with an expiry, " +
+			"not a flag: a worker that dies holding a flag blocks its feature forever, whereas a lease " +
+			"runs out and the work returns to the pool. Claim before starting, or two workers take the " +
+			"same item and you find out via a merge conflict.",
+		inputSchema: {
+			id: z.string(),
+			worker: z.string().describe("Who is taking it — the worker or session name."),
+			lease_minutes: z.number().int().positive().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await work.claim(ctx, a.id, a.worker, a.lease_minutes)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_release",
+	{
+		description: "Give up a claim, returning the feature to the pool.",
+		inputSchema: { id: z.string(), worker: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await work.release(ctx, a.id, a.worker)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"worker_heartbeat",
+	{
+		description:
+			"Report that a worker is alive and extend its leases. Silence is what 'stale' means, so a " +
+			"worker that stops heartbeating has its claims expire and its work picked up by someone else. " +
+			"Call this every few minutes while working.",
+		inputSchema: {
+			worker: z.string(),
+			category: z.string().optional(),
+			session_id: z.string().optional(),
+			worktree: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await work.heartbeat(ctx, a.worker, {
+						category: a.category,
+						sessionId: a.session_id,
+						worktree: a.worktree,
+					}),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"worker_list",
+	{
+		description:
+			"Workers, how long since each was heard from, whether it is stale, and how many features it " +
+			"holds. An idle worker and a working one look identical without this.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await work.workers(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"directive_issue",
+	{
+		description:
+			"Broadcast stop, pause, resume or rescan to every worker. Broadcast rather than addressed, " +
+			"so a worker that starts after the directive was issued still sees it — the case a " +
+			"point-to-point message silently misses. Scope it to a category, or omit for all.",
+		inputSchema: {
+			kind: z.enum(["stop", "pause", "resume", "rescan"]),
+			scope: z.string().optional().describe("Category name, or omit for every worker."),
+			note: z.string().optional(),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await work.directive(ctx, a.kind, { scope: a.scope, note: a.note, actor: a.actor })),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"directive_poll",
+	{
+		description:
+			"Directives this worker has not acknowledged. Poll between units of work and obey what comes " +
+			"back: stop means finish the current step and stop, pause means stop and wait for resume.",
+		inputSchema: { worker: z.string(), category: z.string().optional(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await work.pendingDirectives(ctx, a.worker, a.category)),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"directive_ack",
+	{
+		description: "Acknowledge a directive so it stops being returned to this worker.",
+		inputSchema: { id: z.number().int(), worker: z.string(), cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await work.ackDirective(ctx, a.id, a.worker)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"standup",
+	{
+		description:
+			"Cross-track state in one call: counts, blocked, pending gates, worker liveness, and every " +
+			"worktree's uncommitted work. Reads working trees, not just commits — measured on this " +
+			"project, every worktree reported zero commits ahead while two held real uncommitted work, " +
+			"so a standup built on git history alone calls active tracks idle.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await work.standup(ctx)));
 		} catch (e) {
 			return fail(e);
 		}
