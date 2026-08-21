@@ -309,3 +309,96 @@ export async function unrefinedGoals(ctx: Ctx) {
 	);
 	return rows.rows;
 }
+
+/**
+ * Refines many goals in one call.
+ *
+ * Refining goals one conversation at a time was the wrong shape: the drafting
+ * is derivable from each goal's own documentation, so the expensive part is the
+ * handful of genuine decisions, not the four sittings around them. Draft the
+ * lot, record the lot, and let the questions that remain go to the principal as
+ * a round.
+ */
+export async function refineGoals(
+	ctx: Ctx,
+	goals: {
+		name: string;
+		objective?: string;
+		rationale?: string;
+		doneMeans?: string;
+		nonGoals?: string;
+		constraints?: string;
+		priority?: number;
+	}[],
+	actor?: string,
+) {
+	const refined: string[] = [];
+	const failed: { name: string; reason: string }[] = [];
+	for (const g of goals) {
+		try {
+			await refineGoal(ctx, g.name, { ...g, actor });
+			refined.push(g.name);
+		} catch (error) {
+			failed.push({ name: g.name, reason: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	const remaining = await unrefinedGoals(ctx);
+	return { refined: refined.length, goals: refined, failed, still_unrefined: remaining };
+}
+
+/**
+ * Sets acceptance criteria on many features at once.
+ *
+ * Most of these are derivable from the body, the code and the docs, so doing
+ * them individually spends a round trip per item on work that needed no
+ * decision. Anything genuinely undecidable should become a gate instead of a
+ * guess.
+ */
+export async function refineFeatures(
+	ctx: Ctx,
+	items: { id: string; acceptance?: string; body?: string; priority?: number; note?: string }[],
+	actor?: string,
+) {
+	const updated: string[] = [];
+	const failed: { id: string; reason: string }[] = [];
+	for (const i of items) {
+		try {
+			const r = await ctx.pool.query(
+				`update feature set
+				   acceptance = coalesce($2, acceptance),
+				   body       = coalesce($3, body),
+				   priority   = coalesce($4, priority),
+				   updated_at = now()
+				 where id = $1 returning id`,
+				[i.id, i.acceptance ?? null, i.body ?? null, i.priority ?? null],
+			);
+			if (r.rowCount === 0) throw new Error("no such feature");
+			await ctx.pool.query(
+				`insert into feature_event (feature_id, kind, actor, detail, git_commit, git_branch, git_dirty, cwd)
+				 values ($1,'refined',$2,$3,$4,$5,$6,$7)`,
+				[i.id, actor ?? "unknown", JSON.stringify({ note: i.note ?? null, set_acceptance: Boolean(i.acceptance) }),
+				 ctx.git.commit, ctx.git.branch, ctx.git.dirty, ctx.git.root],
+			);
+			updated.push(i.id);
+		} catch (error) {
+			failed.push({ id: i.id, reason: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	const without = await ctx.pool.query<{ n: number }>(
+		"select count(*)::int n from feature where acceptance is null and status not in ('done','dropped')",
+	);
+	return { updated: updated.length, ids: updated, failed, still_without_acceptance: without.rows[0].n };
+}
+
+/** Open features with no acceptance criteria — the refine-features work list. */
+export async function unrefinedFeatures(ctx: Ctx, goal?: string, limit = 500) {
+	const rows = await ctx.pool.query(
+		`select f.id, g.name as goal, f.title, f.body, f.kind, f.status, f.priority
+		   from feature f join goal g on g.id = f.goal_id
+		  where f.acceptance is null and f.status not in ('done','dropped')
+		    and ($1::text is null or g.name = $1)
+		  order by g.priority, f.priority, f.id limit $2`,
+		[goal ?? null, limit],
+	);
+	return { count: rows.rowCount, features: rows.rows };
+}

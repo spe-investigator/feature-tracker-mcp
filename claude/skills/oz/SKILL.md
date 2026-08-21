@@ -38,8 +38,9 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
 | `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
 | `/oz stop` | Finish the current step everywhere and stop |
-| `/oz goal` | Interactive: **define a new goal**. The conversation produces the name |
-| `/oz goal <name>` | Interactive: **refine an existing goal**, then re-test what is filed under it |
+| `/oz refine goals` | **Refine every unrefined goal in one pass.** Drafts, records, gates what is left |
+| `/oz refine features` | **Give every open feature acceptance criteria in one pass** |
+| `/oz goal` | Interactive: define a NEW goal. The conversation produces the name |
 | `/oz review [id]` | Work through a derived checklist, a page at a time |
 | `/oz boundaries` | What the project is **not** — stated non-goals plus every refusal and its reasoning |
 | `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
@@ -102,7 +103,30 @@ The checkpoint takes **everything the session produced, not just the features**:
 
 One call, one transaction, one grouping id — so the batch is recoverable as a unit and you can tell later which rows came from that sitting. Duplicates are reported rather than skipped, and "three of your fourteen already exist" is information the session should see.
 
-### `/oz goal` — defining and refining
+### `/oz refine` — the whole lot at once
+
+**This is the normal way to refine.** One command over everything, not a sitting per item.
+
+**`/oz refine goals`**
+
+1. `goal_unrefined` for the work list, `project_boundaries` for what is already ruled out
+2. Read each goal's own documentation — in this project every goal's preamble already states its objective, so drafting is derivation, not invention
+3. Record them all with `goal_refine_batch`
+4. **Raise a gate for each genuine decision** that the documents do not settle, and say so in the summary
+5. Then derive each goal's feature checklist with `derive_features` and review
+
+**`/oz refine features`**
+
+1. `feature_unrefined` for everything open with no acceptance criteria
+2. Derive acceptance from the body, the code and the docs
+3. Apply with `feature_refine_batch`
+4. **Anything genuinely undecidable becomes a gate, never a guess**
+
+The principle both share: **drafting is cheap and derivable; decisions are expensive and few.** Do all the drafting in one pass, and spend the principal's attention only on what the documents cannot settle. A refinement flow that asks a question per item spends their time on the part that needed no input.
+
+Report as two numbers — refined and remaining — and list the gates raised.
+
+### `/oz goal` — defining one, and per-goal refinement
 
 **One command, two conversations, distinguished by whether you name a goal.**
 

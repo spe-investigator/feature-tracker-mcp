@@ -1215,6 +1215,109 @@ server.registerTool(
 	},
 );
 
+server.registerTool(
+	"goal_refine_batch",
+	{
+		description:
+			"Refine several goals in one call. Drafting is derivable from each goal's own " +
+			"documentation, so the expensive part is the handful of genuine decisions, not a sitting " +
+			"per goal. Draft the lot, record the lot, and raise the questions that remain as gates.",
+		inputSchema: {
+			goals: z
+				.array(
+					z.object({
+						name: z.string(),
+						objective: z.string().optional(),
+						rationale: z.string().optional(),
+						done_means: z.string().optional(),
+						non_goals: z.string().optional(),
+						constraints: z.string().optional(),
+						priority: z.number().int().optional(),
+					}),
+				)
+				.min(1),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await manage.refineGoals(
+						ctx,
+						a.goals.map((g) => ({
+							name: g.name,
+							objective: g.objective,
+							rationale: g.rationale,
+							doneMeans: g.done_means,
+							nonGoals: g.non_goals,
+							constraints: g.constraints,
+							priority: g.priority,
+						})),
+						a.actor,
+					),
+				),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_refine_batch",
+	{
+		description:
+			"Set acceptance criteria on many features at once. Most are derivable from the body, the " +
+			"code and the docs, so doing them one at a time spends a round trip per item on work that " +
+			"needed no decision. Anything genuinely undecidable should become a gate rather than a guess.",
+		inputSchema: {
+			items: z
+				.array(
+					z.object({
+						id: z.string(),
+						acceptance: z.string().optional().describe("What done looks like, concretely enough to test."),
+						body: z.string().optional(),
+						priority: z.number().int().optional(),
+						note: z.string().optional(),
+					}),
+				)
+				.min(1),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.refineFeatures(ctx, a.items, a.actor)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_unrefined",
+	{
+		description:
+			"Open features with no acceptance criteria — the work list for a refine pass. Until a " +
+			"feature says what done looks like, 'done' is whoever-built-it's opinion.",
+		inputSchema: {
+			goal: z.string().optional(),
+			limit: z.number().int().positive().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.unrefinedFeatures(ctx, a.goal, a.limit)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
 async function main() {
 	await server.connect(new StdioServerTransport());
 	console.error("feature-tracker MCP server running on stdio");
