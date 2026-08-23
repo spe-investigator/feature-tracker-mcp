@@ -40,7 +40,9 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz start` | Spawn the backlog maintainer and a worker per goal, each in its own worktree |
 | `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
 | `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
-| `/oz stop` | Finish the current step everywhere and stop |
+| `/oz shutdown` | **Wind down for the night.** Broadcast stop, stash every uncommitted change in every worktree, record where |
+| `/oz stop` | Same, plus release every claim — the *kill it* form |
+| `/oz stashes` · `/oz restore <id>` | What was interrupted, and putting it back |
 | `/oz refine` | **Both passes, in order** — goals, then the features under them |
 | `/oz refine goals` | **Refine every unrefined goal in one pass.** Drafts, records, gates what is left |
 | `/oz refine features` | **Give every open feature acceptance criteria in one pass** |
@@ -177,6 +179,22 @@ Put the **actual diff** to the peer, not a description of it.
 ### Reporting
 
 `confer_digest` shows where the peer changed the answer and where it could not settle something. Report both. Showing only the first would make the channel unfalsifiable, and "the peer did not move the needle" is a real and useful outcome.
+
+### Blocked work, and winding down
+
+**A worker skips what a gate is holding; it does not stop.** `feature_ready` returns `skipped_pending_a_gate` alongside the ready list. A dependency clears when another feature is done, which a worker can go and cause; a gate clears only when the principal answers it, which the worker cannot influence at all — so stalling a whole goal on one open question wastes the worker.
+
+**Say what was skipped, out loud, every time.** A worker that silently works around a blocked item looks identical to one that finished the goal. The principal cannot tell that four items are waiting on a question they could answer in a minute.
+
+**On resuming, call `feature_unblocked` before `feature_ready`.** Answering a gate changes a gate row and nothing else, so the work it was holding stays invisible unless something looks — and the gate's `decision_note` is the answer that work was waiting on. Read it before starting.
+
+**`/oz shutdown` leaves the project resumable.** It broadcasts stop, then stashes every uncommitted change in every worktree — untracked files included, because a half-built feature is usually new files and a stash that leaves them behind is worse than none: the tree looks clean and the work is still there to be clobbered. Each stash is recorded against the feature it belongs to.
+
+**It does not wait for workers.** Waiting on one that may not poll again turns a wind-down into a vigil. Anything written afterwards is caught by the next run, and claims expire on their own.
+
+**`/oz stop` is the same plus releasing every claim** — for when processes are being killed rather than asked to stop. Deliberately not the default: releasing the claim of a worker that is still writing invites two workers onto one feature.
+
+**Restores apply by sha, and do not drop the stash.** A restore that conflicts can be retried or abandoned without the work having evaporated. It refuses onto a dirty worktree — stacking a stash on top mixes two sets of half-finished work with no way to separate them afterwards.
 
 ## Agents
 
@@ -331,7 +349,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 59 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 63 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -357,7 +375,10 @@ All 59 tools take an optional `cwd`. **Default to the session's own working dire
 | `history` | `feature_history` |
 | `task` / `start` | `feature_ready` + `feature_claim` + `feature_release` (agents do the loop) |
 | `standup` | `standup` |
-| `pause` / `resume` / `stop` | `directive_issue`, and workers `directive_poll` / `directive_ack` |
+| `pause` / `resume` | `directive_issue`, and workers `directive_poll` / `directive_ack` |
+| `shutdown` / `stop` | `oz_shutdown` (`force:true` for stop) |
+| `stashes` / `restore` | `stash_list` / `stash_restore` |
+| `next` (after a gate is answered) | `feature_unblocked` |
 | `scan` | `parity_scan` |
 | `design` | `checkpoint` (one call, at the end) |
 | `study` | `study_open` → `study_design` (at consensus) → execute → `study_outcome` / `study_conclude` |

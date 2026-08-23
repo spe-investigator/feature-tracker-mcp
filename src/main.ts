@@ -10,6 +10,7 @@ import * as gaps from "./gaps.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
 import * as derive from "./derive.js";
+import * as stash from "./stash.js";
 import * as store from "./store.js";
 import * as study from "./study.js";
 import * as work from "./worker.js";
@@ -420,8 +421,12 @@ server.registerTool(
 	"feature_ready",
 	{
 		description:
-			"What can be worked right now: not done, and nothing it depends on is outstanding, in " +
-			"goal-priority then feature-priority order. This is what a worker should pull from.",
+			"What can be worked right now: not done, nothing it depends on outstanding, and no gate " +
+			"open on it — in goal-priority then feature-priority order. This is what a worker pulls from. " +
+			"Returns skipped_pending_a_gate ALONGSIDE the ready list: a gate clears only when the " +
+			"principal answers it, so the worker skips those and works the rest rather than stalling a " +
+			"whole goal on one question — but it must SAY SO out loud, because silently working around " +
+			"a blocked item looks exactly like having finished the goal.",
 		inputSchema: {
 			goal: z.string().optional(),
 			limit: z.number().int().positive().optional(),
@@ -1707,6 +1712,103 @@ server.registerTool(
 					}),
 				),
 			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"feature_unblocked",
+	{
+		description:
+			"What a recently answered gate has released. Answering a gate changes a gate row and " +
+			"nothing else, so work it was holding stays invisible unless something looks — this is " +
+			"what a worker calls on resuming. Read each decision_note before starting: it is the " +
+			"answer the work was waiting on.",
+		inputSchema: {
+			since_hours: z.number().int().positive().optional().describe("Default 24."),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await manage.unblockedByGates(ctx, a.since_hours)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"oz_shutdown",
+	{
+		description:
+			"Wind the project down and leave it resumable. Broadcasts stop, then stashes every " +
+			"uncommitted change in every worktree — untracked files included — and records where, " +
+			"tying each stash to the feature it belongs to. Does NOT wait for workers: waiting on one " +
+			"that may not poll again turns a wind-down into a vigil, and anything written afterwards " +
+			"is caught by the next run. Use force:true to also release every open claim, which is the " +
+			"'kill it' form — deliberate, because releasing a live worker's claim invites two workers " +
+			"onto one feature.",
+		inputSchema: {
+			force: z
+				.boolean()
+				.optional()
+				.describe("Also release every open claim. For when processes are being killed rather than asked to stop."),
+			note: z.string().optional().describe("Why, recorded on the directive."),
+			actor: z.string().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(await stash.shutdown(ctx, { force: a.force, note: a.note, actor: a.actor })),
+			);
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"stash_list",
+	{
+		description:
+			"Work interrupted by a shutdown and not yet restored, newest first. Each names the " +
+			"worktree it came from — a stash only applies in the tree it was taken in.",
+		inputSchema: {
+			include_restored: z.boolean().optional(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await stash.list(ctx, a.include_restored)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"stash_restore",
+	{
+		description:
+			"Put interrupted work back. Applied by sha rather than by position, and the stash entry " +
+			"is applied rather than dropped — so a restore that conflicts can be retried or abandoned " +
+			"without the work having evaporated. Refuses if the target worktree is already dirty: " +
+			"stacking a stash on top mixes two sets of half-finished work with no way to separate " +
+			"them afterwards.",
+		inputSchema: {
+			id: z.number().int(),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await stash.restore(ctx, a.id)));
 		} catch (e) {
 			return fail(e);
 		}

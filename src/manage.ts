@@ -91,6 +91,21 @@ export async function unlink(ctx: Ctx, featureId: string, dependsOnId: string) {
  * blocked, and handing it to a worker wastes the worker.
  */
 export async function ready(ctx: Ctx, goal?: string, limit = 20) {
+	// Two reasons a feature is not workable, and they behave differently.
+	// A dependency clears when the other feature is done, which a worker can go
+	// and cause. A pending gate clears only when a human answers it, which the
+	// worker cannot influence at all -- so it must skip and say so rather than
+	// stall the whole goal waiting on one question.
+	//
+	// gate.blocks was written from the first commit and read by nothing until
+	// now, which meant a feature whose blocking question was unanswered was
+	// still handed out and coded straight past.
+	const blockedByGate = `
+		  and not exists (
+		      select 1 from gate g
+		       where g.status = 'pending' and f.id = any(g.blocks)
+		  )`;
+
 	const rows = await ctx.pool.query(
 		`select f.id, c.name as goal, f.title, f.status, f.priority
 		   from feature f
@@ -101,12 +116,68 @@ export async function ready(ctx: Ctx, goal?: string, limit = 20) {
 		      select 1 from feature_dependency d
 		        join feature p on p.id = d.depends_on_id
 		       where d.feature_id = f.id and p.status <> 'done'
-		    )
+		    )${blockedByGate}
 		  order by c.priority asc, f.priority asc, f.id asc
 		  limit $2`,
 		[goal ?? null, limit],
 	);
-	return rows.rows;
+
+	// Reported alongside, not hidden. A worker that silently works around a
+	// blocked item looks identical to one that finished the goal, and the
+	// principal cannot tell that four items are waiting on a question they
+	// could answer in a minute.
+	const gated = await ctx.pool.query(
+		`select f.id, c.name as goal, f.title, g.id as gate, g.question,
+		        round(extract(epoch from (now() - g.raised_at))/3600.0, 1)::float8 as gate_age_hours
+		   from feature f
+		   join goal c on c.id = f.goal_id
+		   join gate g on g.status = 'pending' and f.id = any(g.blocks)
+		  where f.status in ('proposed','agreed')
+		    and ($1::text is null or c.name = $1)
+		  order by g.raised_at asc, f.priority asc`,
+		[goal ?? null],
+	);
+
+	return {
+		ready: rows.rows,
+		skipped_pending_a_gate: gated.rows,
+		note: gated.rowCount
+			? `${gated.rowCount} item(s) skipped: a gate is open on them and only the principal can clear it. ` +
+				"Say so out loud and work the rest — then re-check with feature_ready once the gate is answered."
+			: undefined,
+	};
+}
+
+/**
+ * Features a just-answered gate has released.
+ *
+ * Answering a gate changes a gate row and nothing else, so the work it was
+ * holding stays invisible unless something looks. This is what a worker calls
+ * on resuming: the gates decided since it last asked, and what each freed.
+ */
+export async function unblockedByGates(ctx: Ctx, sinceHours = 24) {
+	const rows = await ctx.pool.query(
+		`select g.id as gate, g.status, g.question, g.decision_note, g.decided_at,
+		        f.id as feature, f.title, f.status as feature_status, c.name as goal
+		   from gate g
+		   join feature f on f.id = any(g.blocks)
+		   join goal c on c.id = f.goal_id
+		  where g.status in ('approved','rejected','settled')
+		    and g.decided_at > now() - ($1 || ' hours')::interval
+		    and f.status in ('proposed','agreed')
+		    and not exists (
+		      select 1 from gate g2 where g2.status = 'pending' and f.id = any(g2.blocks)
+		    )
+		  order by g.decided_at desc, f.priority asc`,
+		[String(sinceHours)],
+	);
+	return {
+		count: rows.rowCount,
+		released: rows.rows,
+		note: rows.rowCount
+			? "These were blocked and are not any more. Read each gate's decision_note before starting — it is the answer the work was waiting on."
+			: "No gates answered recently freed anything still open.",
+	};
 }
 
 /** The mirror of ready(): what is blocked, and by what. */

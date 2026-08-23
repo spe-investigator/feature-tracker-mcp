@@ -43,7 +43,9 @@ Driven through the `/oz` skill.
 | `/oz task <goal>` | Drive a goal's features to done, here |
 | `/oz start` | Spawn the backlog maintainer and a worker per goal, each in its own worktree |
 | `/oz standup` | Cross-track state, including **uncommitted work per worktree** |
-| `/oz pause` · `/oz resume` · `/oz stop` | Broadcast to every worker, including ones not yet running |
+| `/oz pause` · `/oz resume` | Broadcast to every worker, including ones not yet running |
+| `/oz shutdown` · `/oz stop` | Wind down leaving it resumable: stash every worktree, record where. `stop` also releases claims |
+| `/oz stashes` · `/oz restore <id>` | Work interrupted by a shutdown, and putting it back |
 | `/oz workers` | Who is alive, how long since each was heard from, what each holds |
 
 ### Shaping the work
@@ -146,6 +148,8 @@ Builds, copies the `/oz` skill and the agents into `~/.claude`, and registers th
 **Incorporation, not annotation.** `converged_after_revision` requires stating what changed, and the tool refuses the outcome without it. Feedback logged beside an unchanged draft changes nothing and reads as diligence — which is worse than not conferring, because it looks like the mechanism worked.
 
 **Derivation is goal-scoped; gap analysis is not.** `derive_features` asks what one objective implies, so it can only find work inside a goal somebody already wrote. Work between two goals, or outside all of them, is invisible to it by construction — and a missed feature inside a goal surfaces the next time anyone reads that goal, while a missing goal never surfaces at all. `/oz gaps` is the only thing looking from far enough back to find one, and a missing goal is a hard gate because `gate_reopen` cannot unwind a goal that already has work routed into it.
+
+**A gate blocks work, and answering one has to unblock it.** `gate.blocks` was written from the first commit and read by nothing, so a feature whose blocking question was unanswered was still handed out and coded straight past. `feature_ready` now skips those and reports them rather than hiding them; `feature_unblocked` is what a resuming worker calls, because answering a gate changes a gate row and nothing else.
 
 ## What is not built
 

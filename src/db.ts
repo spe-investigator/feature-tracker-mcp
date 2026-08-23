@@ -549,6 +549,34 @@ insert into setting (key, value) values
 on conflict (key) do nothing;
 
 
+
+-- ------------------------------------------------ interrupted work, resumable
+-- A session killed at the end of a day leaves a worktree holding half a
+-- feature. The next session finds either a dirty tree it did not create and
+-- does not trust, or nothing at all -- and both end with the work redone.
+--
+-- The stash sha is recorded rather than the ref: git stash list is
+-- per-worktree and positional, so stash@{0} stops meaning anything the moment
+-- anyone stashes again. The sha is stable, and the row carries the one thing
+-- git cannot know -- which feature the half-finished work belongs to.
+create table if not exists stash (
+  id          bigserial primary key,
+  worker      text,
+  goal        text,
+  feature_id  text references feature(id),
+  worktree    text not null,
+  branch      text,
+  stash_sha   text not null,
+  message     text,
+  files       int,
+  reason      text,
+  actor       text,
+  created_at  timestamptz not null default now(),
+  restored_at timestamptz
+);
+
+create index if not exists stash_open_idx on stash (created_at desc) where restored_at is null;
+
 -- A design session's checkpoint: everything agreed in one sitting, recorded
 -- together so the batch is recoverable as a unit rather than as scattered rows.
 create table if not exists checkpoint (
