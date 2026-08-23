@@ -41,6 +41,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz standup` | Cross-track state: counts, blocked, gates, worker liveness, **uncommitted work per worktree** |
 | `/oz pause` / `/oz resume` | Broadcast to every worker, including ones not yet running |
 | `/oz stop` | Finish the current step everywhere and stop |
+| `/oz refine` | **Both passes, in order** — goals, then the features under them |
 | `/oz refine goals` | **Refine every unrefined goal in one pass.** Drafts, records, gates what is left |
 | `/oz refine features` | **Give every open feature acceptance criteria in one pass** |
 | `/oz goal` | Interactive: define a NEW goal. The conversation produces the name |
@@ -211,6 +212,17 @@ One call, one transaction, one grouping id — so the batch is recoverable as a 
 
 **This is the normal way to refine.** One command over everything, not a sitting per item.
 
+**`/oz refine`** runs both, in this order and never the other:
+
+1. `/oz refine goals` — every goal that needs one gets an objective
+2. `/oz refine features` — every open feature gets acceptance criteria
+
+**The order is load-bearing, not tidiness.** Acceptance criteria written under a goal with no objective are written against nothing: *done* only means something relative to what the goal is for. Refine features first and the criteria are invented rather than derived, and they read exactly the same afterwards — which is why `feature_unrefined` now reports `under_unrefined_goals`, so the ordering is visible rather than remembered.
+
+**Two conferrals, not one.** The batches argue about different things — whether the objectives overlap versus whether the criteria are testable — so they do not fold into a single exchange. Two peer calls total for the whole project, which is still two rather than seventy-six.
+
+Run the halves separately when you only need one: after `/oz gaps` files new features, `/oz refine features` alone is right, since the goals have not moved.
+
 **`/oz refine goals`**
 
 1. `goal_unrefined` for the work list — each row carries its `doc_ref` where one is known — and `project_boundaries` for what is already ruled out
@@ -334,6 +346,9 @@ All 59 tools take an optional `cwd`. **Default to the session's own working dire
 | `review` | `derive_page` → `derive_review` |
 | `gaps` | `gap_scan` → `derive_gaps` → `derive_page`/`derive_review` |
 | `gaps features` / `gaps goals` | `derive_gaps` with `scope` |
+| `refine` | `goal_refine_batch` then `feature_refine_batch`, in that order |
+| `refine goals` | `goal_unrefined` → `goal_refine_batch` |
+| `refine features` | `feature_unrefined` → `feature_refine_batch` |
 | `boundaries` | `project_boundaries` |
 | `goal <name>` (refine) | `goal_show` → `goal_refine` → `goal_membership` → `feature_reassign` |
 | `prune` | `goal_prune` |

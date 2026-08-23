@@ -50,6 +50,7 @@ Driven through the `/oz` skill.
 
 | Command | Does |
 |---|---|
+| `/oz refine` | Both passes in order — goals, then the features under them. The order matters: criteria written under an unrefined goal are written against nothing |
 | `/oz refine goals` | Draft and record every unrefined goal in one pass; gate what the docs cannot settle |
 | `/oz refine features` | Give every open feature acceptance criteria in one pass |
 | `/oz goal` | Define a new goal — the conversation produces the name |

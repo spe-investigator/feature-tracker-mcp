@@ -449,15 +449,32 @@ export async function refineFeatures(
 	};
 }
 
-/** Open features with no acceptance criteria — the refine-features work list. */
+/**
+ * Open features with no acceptance criteria — the refine-features work list.
+ *
+ * Flags the ones whose goal has no objective yet, because acceptance criteria
+ * written under an unrefined goal are written against nothing: "done" can only
+ * mean something relative to what the goal is for. Refining those first is not
+ * tidiness, it is the difference between derivable criteria and invented ones.
+ */
 export async function unrefinedFeatures(ctx: Ctx, goal?: string, limit = 500) {
 	const rows = await ctx.pool.query(
-		`select f.id, g.name as goal, f.title, f.body, f.kind, f.status, f.priority
+		`select f.id, g.name as goal, f.title, f.body, f.kind, f.status, f.priority,
+		        (g.objective is null or g.done_means is null) as goal_unrefined
 		   from feature f join goal g on g.id = f.goal_id
 		  where f.acceptance is null and f.status not in ('done','dropped')
 		    and ($1::text is null or g.name = $1)
 		  order by g.priority, f.priority, f.id limit $2`,
 		[goal ?? null, limit],
 	);
-	return { count: rows.rowCount, features: rows.rows };
+	const blocked = rows.rows.filter((r) => r.goal_unrefined);
+	return {
+		count: rows.rowCount,
+		features: rows.rows,
+		under_unrefined_goals: blocked.length,
+		note: blocked.length
+			? `${blocked.length} of these sit under a goal with no objective. Refine the goals first — ` +
+				"acceptance criteria written under an unrefined goal are written against nothing."
+			: undefined,
+	};
 }
