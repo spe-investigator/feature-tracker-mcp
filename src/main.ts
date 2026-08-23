@@ -6,6 +6,7 @@ import { z } from "zod";
 import * as backup from "./backup.js";
 import { closeAll } from "./db.js";
 import * as confer from "./confer.js";
+import * as gaps from "./gaps.js";
 import * as manage from "./manage.js";
 import * as scan from "./scan.js";
 import * as derive from "./derive.js";
@@ -1601,6 +1602,104 @@ server.registerTool(
 	async (a) => {
 		try {
 			return await withCtx(a.cwd, async (ctx) => result(await store.reopenGate(ctx, a.id, a.note)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"gap_scan",
+	{
+		description:
+			"Everything needed to reason about coverage, in one read: every goal's objective, " +
+			"done-means, non-goals and constraints in its own words, what each holds, and every " +
+			"settled refusal. Read-only. This is the input to gap analysis — derive_features asks " +
+			"what ONE goal implies and so can only find work inside a goal somebody already wrote; " +
+			"this asks what the whole set fails to cover, which is the only way a MISSING goal is " +
+			"ever found. Returned unsummarised on purpose: a gap is noticed by reading the actual " +
+			"wording, and does not survive being condensed into counts.",
+		inputSchema: { cwd: CWD },
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) => result(await gaps.frame(ctx)));
+		} catch (e) {
+			return fail(e);
+		}
+	},
+);
+
+server.registerTool(
+	"derive_gaps",
+	{
+		description:
+			"Record what a gap analysis found. Feature gaps land in the backlog at 'proposed' under " +
+			"one proposal, so derive_page/derive_review work on them unchanged. Goal gaps become " +
+			"HARD gates: creating a goal reshapes what every feature hangs off, and gate_reopen " +
+			"cannot unwind it once work routes in, so it stays the principal's however well the pair " +
+			"agrees. Call gap_scan first and check every candidate against the refusals it returns — " +
+			"a settled refusal is a decision, not an oversight. Finding nothing is a real outcome; " +
+			"record it as one rather than manufacturing candidates.",
+		inputSchema: {
+			feature_gaps: z
+				.array(
+					z.object({
+						title: z.string(),
+						goal: z.string().describe("Which existing goal it belongs to. Must already exist."),
+						body: z.string().optional(),
+						kind: z
+							.enum(["feature", "guardrail", "schema", "risk", "mitigation", "data_source", "decision"])
+							.optional(),
+						acceptance: z.string().optional(),
+						priority: z.number().int().optional(),
+						evidence: z
+							.string()
+							.optional()
+							.describe(
+								"What it was noticed against — a done-means clause, a doc section, a file. Without it the next reader cannot tell a derived gap from an invented one.",
+							),
+					}),
+				)
+				.optional(),
+			goal_gaps: z
+				.array(
+					z.object({
+						name: z.string().describe("Short, and a real name — it becomes the id prefix."),
+						objective: z.string().describe("What would be achieved, in the principal's terms."),
+						rationale: z.string().describe("Why it matters, and what happens if it is not done."),
+						orphans: z
+							.array(z.string())
+							.optional()
+							.describe("Feature ids already tracked that would belong here — the strongest evidence a goal is missing."),
+						evidence: z.string().optional(),
+					}),
+				)
+				.optional()
+				.describe(
+					"Work the project needs that NO existing objective covers. This is the finding nothing else in oz can produce, and the one that should be rarest — a non-goal is not a gap, it is the answer.",
+				),
+			note: z.string().optional(),
+			actor: z.string().optional(),
+			conferral: CONFERRAL.describe(
+				"Required. ONE conferral for the whole analysis. Coverage is argued over the set — whether a seam between two objectives is real, whether something is genuinely uncovered or merely undocumented — and that argument does not decompose per candidate.",
+			),
+			cwd: CWD,
+		},
+	},
+	async (a) => {
+		try {
+			return await withCtx(a.cwd, async (ctx) =>
+				result(
+					await gaps.record(ctx, {
+						featureGaps: a.feature_gaps,
+						goalGaps: a.goal_gaps,
+						note: a.note,
+						actor: a.actor,
+						conferral: a.conferral,
+					}),
+				),
+			);
 		} catch (e) {
 			return fail(e);
 		}

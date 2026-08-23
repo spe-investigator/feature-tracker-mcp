@@ -54,6 +54,7 @@ Driven through the `/oz` skill.
 | `/oz refine features` | Give every open feature acceptance criteria in one pass |
 | `/oz goal` | Define a new goal — the conversation produces the name |
 | `/oz review [id]` | Work through a derived checklist a page at a time |
+| `/oz gaps` | Project-wide coverage analysis — what nothing tracks, including goals that should exist |
 | `/oz boundaries` | What the project is **not** |
 | `/oz design <goal\|feature>` | Invention, ending in one checkpoint |
 | `/oz study <question>` | Investigate; deliverable is a document and a recommendation |
@@ -142,6 +143,8 @@ Builds, copies the `/oz` skill and the agents into `~/.claude`, and registers th
 **An objective is lifted once, not re-derived.** Goals carry `doc_ref` — the file and heading their objective came from — and `refined_commit`, the tree it was read at. Without the pointer a refine pass has to re-read the whole source document to locate each goal's section, once per goal, and afterwards nothing distinguishes an objective taken from the document from one invented where the document was thin.
 
 **Incorporation, not annotation.** `converged_after_revision` requires stating what changed, and the tool refuses the outcome without it. Feedback logged beside an unchanged draft changes nothing and reads as diligence — which is worse than not conferring, because it looks like the mechanism worked.
+
+**Derivation is goal-scoped; gap analysis is not.** `derive_features` asks what one objective implies, so it can only find work inside a goal somebody already wrote. Work between two goals, or outside all of them, is invisible to it by construction — and a missed feature inside a goal surfaces the next time anyone reads that goal, while a missing goal never surfaces at all. `/oz gaps` is the only thing looking from far enough back to find one, and a missing goal is a hard gate because `gate_reopen` cannot unwind a goal that already has work routed into it.
 
 ## What is not built
 

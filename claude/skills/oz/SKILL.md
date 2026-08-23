@@ -45,6 +45,7 @@ Invoke as `/oz <subcommand>`, or in prose — "oz status", "oz add this".
 | `/oz refine features` | **Give every open feature acceptance criteria in one pass** |
 | `/oz goal` | Interactive: define a NEW goal. The conversation produces the name |
 | `/oz review [id]` | Work through a derived checklist, a page at a time |
+| `/oz gaps` | **What nothing tracks** — project-wide coverage analysis. Feature gaps to the backlog, missing goals to you |
 | `/oz boundaries` | What the project is **not** — stated non-goals plus every refusal and its reasoning |
 | `/oz design <goal\|feature>` | Interactive back-and-forth to iterate a design, ending in one checkpoint |
 | `/oz study <question>` | Investigate in depth; deliverable is a document and a recommendation |
@@ -279,6 +280,22 @@ Work out, together:
 
 Record with `goal_refine` **once, at consensus** — not as the conversation goes. `/oz goals` shows what is refined; `goal_unrefined` shows what is not, worst first.
 
+### `/oz gaps` — what nothing tracks
+
+**`derive_features` cannot find this and never will.** It is goal-scoped: it asks what *one* objective implies, so it only ever finds work inside a goal somebody already wrote. Work falling between two goals, or outside all of them, is invisible to it by construction — and that is the class of gap that costs most, because a missed feature inside a goal surfaces the next time anyone reads the goal, while a missing goal never surfaces at all.
+
+1. `gap_scan` — every goal in its own words, what each holds, and every settled refusal. Unsummarised on purpose: a gap is noticed by reading the actual wording, not by looking at counts
+2. Look for three things, in order: a **done-means clause** nothing tracked can satisfy; a **seam** between two objectives where both assume work and neither claims it; something the project plainly needs that **no objective covers at all**
+3. Check every candidate against the refusals. **A settled refusal is a decision, not an oversight**, and re-proposing one teaches the principal that the queue does not learn
+4. Confer once over the whole set — coverage is argued as a set, not per candidate
+5. `derive_gaps`. Feature gaps land in the backlog at `proposed`; review them with `/oz review` like any other derivation
+
+**A non-goal is not a gap. It is the answer.**
+
+**Missing goals are hard gates, always.** Not because the pair cannot judge one — because `gate_reopen` cannot unwind it. Once a goal exists and features route into it, reversing the decision leaves an orphaned goal holding real work. Creating a goal also reshapes what every feature hangs off and where every id prefix comes from. Same line as `spend` and `irreversible`: a judgement about what can be undone, not about competence.
+
+**Finding nothing is a real outcome, and still needs a conferral.** "Nothing is missing" is a claim about the whole project, and the one most worth a second party on — one model saying it alone is exactly the case the peer exists to catch. Record it; do not manufacture candidates to look productive.
+
 ### `/oz study` — design, execute, fold back
 
 **Three interactive sessions exist: `/oz goal`, `/oz design`, `/oz study`.** All three run to consensus with the principal and record once. Everything else in oz is derivable work.
@@ -299,7 +316,7 @@ This is **pre-registration**, and it is why the phase exists. A method chosen af
 
 ## Which tool backs which command
 
-All 57 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
+All 59 tools take an optional `cwd`. **Default to the session's own working directory** — inside a worktree that is the worktree, which is what you want.
 
 | Command | Tool |
 |---|---|
@@ -312,6 +329,7 @@ All 57 tools take an optional `cwd`. **Default to the session's own working dire
 | `goals` | `goal_list` / `goal_set` |
 | `goal` (define) | `goal_define` → `goal_refine` → `derive_features` → review |
 | `review` | `derive_page` → `derive_review` |
+| `gaps` | `gap_scan` → `derive_gaps` → `derive_page`/`derive_review` |
 | `boundaries` | `project_boundaries` |
 | `goal <name>` (refine) | `goal_show` → `goal_refine` → `goal_membership` → `feature_reassign` |
 | `prune` | `goal_prune` |
