@@ -54,7 +54,7 @@ Driven through the `/oz` skill.
 | `/oz refine features` | Give every open feature acceptance criteria in one pass |
 | `/oz goal` | Define a new goal — the conversation produces the name |
 | `/oz review [id]` | Work through a derived checklist a page at a time |
-| `/oz gaps` | Project-wide coverage analysis — what nothing tracks, including goals that should exist |
+| `/oz gaps` · `/oz gaps features` · `/oz gaps goals` | Project-wide coverage analysis — what nothing tracks, including goals that should exist. The scoped forms bound what is filed, not what is examined |
 | `/oz boundaries` | What the project is **not** |
 | `/oz design <goal\|feature>` | Invention, ending in one checkpoint |
 | `/oz study <question>` | Investigate; deliverable is a document and a recommendation |

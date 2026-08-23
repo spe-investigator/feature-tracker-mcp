@@ -102,6 +102,7 @@ export async function record(
 	input: {
 		featureGaps?: FeatureGap[];
 		goalGaps?: GoalGap[];
+		scope?: "all" | "features" | "goals";
 		note?: string;
 		actor?: string;
 		conferral?: confer.ConferralInput;
@@ -110,6 +111,27 @@ export async function record(
 	const c = (await confer.conferralRequired(ctx))
 		? await confer.validate(ctx, input.conferral, "Recording a gap analysis")
 		: input.conferral;
+
+	// Scope bounds what is RECORDED, never what was examined. Both kinds of gap
+	// come out of one reading of the same frame -- you cannot tell whether
+	// something is a missing feature or a missing goal until you have decided
+	// whether an existing objective covers it, and that decision is the analysis.
+	// So a scoped run still reads everything; it just declines to file half of
+	// what it saw, and says so rather than dropping it silently.
+	const scope = input.scope ?? "all";
+	if (scope === "features" && input.goalGaps?.length) {
+		throw new Error(
+			`Scope is 'features', but ${input.goalGaps.length} goal gap(s) were passed. Those are the ` +
+				`finding nothing else can produce — do not discard them. Re-run with scope 'all', or ` +
+				`record them separately with scope 'goals'.`,
+		);
+	}
+	if (scope === "goals" && input.featureGaps?.length) {
+		throw new Error(
+			`Scope is 'goals', but ${input.featureGaps.length} feature gap(s) were passed. Record them ` +
+				`with scope 'all' or 'features' rather than throwing away work already found.`,
+		);
+	}
 
 	const featureGaps = input.featureGaps ?? [];
 	const goalGaps = input.goalGaps ?? [];

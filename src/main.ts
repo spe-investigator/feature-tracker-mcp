@@ -1679,6 +1679,12 @@ server.registerTool(
 				.describe(
 					"Work the project needs that NO existing objective covers. This is the finding nothing else in oz can produce, and the one that should be rarest — a non-goal is not a gap, it is the answer.",
 				),
+			scope: z
+				.enum(["all", "features", "goals"])
+				.optional()
+				.describe(
+					"What to record; defaults to all. Scope bounds what is FILED, never what was examined — both kinds of gap come out of one reading of the same frame, since you cannot tell a missing feature from a missing goal until you have decided whether an existing objective covers it, and that decision IS the analysis. Passing gaps outside the scope is refused rather than dropped: a finding already made must not be discarded to satisfy a filter.",
+				),
 			note: z.string().optional(),
 			actor: z.string().optional(),
 			conferral: CONFERRAL.describe(
@@ -1694,6 +1700,7 @@ server.registerTool(
 					await gaps.record(ctx, {
 						featureGaps: a.feature_gaps,
 						goalGaps: a.goal_gaps,
+						scope: a.scope,
 						note: a.note,
 						actor: a.actor,
 						conferral: a.conferral,
