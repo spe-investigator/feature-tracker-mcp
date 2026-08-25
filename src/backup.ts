@@ -20,24 +20,41 @@ function run(
 	cmd: string,
 	args: string[],
 	timeoutMs = 300_000,
+	env?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	return new Promise((resolve) => {
-		execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 512 * 1024 * 1024, windowsHide: true },
+		execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: env ?? process.env },
 			(error, stdout, stderr) =>
 				resolve({ code: error ? 1 : 0, stdout: stdout ?? "", stderr: stderr ?? "" }));
 	});
 }
 
-interface OzConfig { user: string; password: string; database: string }
+interface OzConfig { user: string; password: string; database: string; port: number }
 
-async function config(ctx: Ctx): Promise<{ cfg: OzConfig; container: string }> {
+/**
+ * Locates a Postgres client binary.
+ *
+ * PATH first, which covers Linux, macOS, and any install that registered its
+ * bin directory. The Windows installer frequently does not, so fall back to
+ * the versioned install root, newest first.
+ */
+async function pgTool(name: string): Promise<string> {
+	if ((await run(name, ["--version"], 15_000)).code === 0) return name;
+	const base = "C:\Program Files\PostgreSQL";
+	try {
+		for (const v of (await readdir(base)).sort().reverse()) {
+			const exe = join(base, v, "bin", `${name}.exe`);
+			try { await stat(exe); return exe; } catch {}
+		}
+	} catch {}
+	throw new Error(
+		`Could not find ${name}. Install the PostgreSQL client tools or put them on PATH.`,
+	);
+}
+
+async function config(ctx: Ctx): Promise<{ cfg: OzConfig }> {
 	const cfg = JSON.parse(await readFile(join(ctx.ozDir, "tracker.json"), "utf8")) as OzConfig;
-	const ps = await run("docker", ["ps", "--filter", "name=oz-", "--format", "{{.Names}}"], 30_000);
-	const container = ps.stdout.trim().split(/\r?\n/)[0];
-	if (!container) {
-		throw new Error("The tracker container is not running, so nothing can be dumped. Start it and retry.");
-	}
-	return { cfg, container };
+	return { cfg };
 }
 
 /**
@@ -48,7 +65,7 @@ async function config(ctx: Ctx): Promise<{ cfg: OzConfig; container: string }> {
  * matters: a dump that ran, exited zero, and wrote almost nothing.
  */
 export async function backup(ctx: Ctx, label?: string) {
-	const { cfg, container } = await config(ctx);
+	const { cfg } = await config(ctx);
 	const dir = join(ctx.ozDir, "backups");
 	await mkdir(dir, { recursive: true });
 
@@ -56,15 +73,14 @@ export async function backup(ctx: Ctx, label?: string) {
 	const name = `tracker-${stamp}${label ? `-${label.replace(/[^\w-]/g, "-")}` : ""}.sql`;
 	const path = join(dir, name);
 
-	const r = await run("docker", [
-		"exec", "-e", `PGPASSWORD=${cfg.password}`, container,
-		"pg_dump", "-U", cfg.user, "-d", cfg.database, "--clean", "--if-exists", "-f", `/tmp/${name}`,
-	]);
+	const r = await run(
+		await pgTool("pg_dump"),
+		["-U", cfg.user, "-h", "127.0.0.1", "-p", String(cfg.port), "-d", cfg.database,
+			"--clean", "--if-exists", "-f", path],
+		300_000,
+		{ ...process.env, PGPASSWORD: cfg.password },
+	);
 	if (r.code !== 0) throw new Error(`pg_dump failed: ${r.stderr.slice(-800)}`);
-
-	const cp = await run("docker", ["cp", `${container}:/tmp/${name}`, path]);
-	if (cp.code !== 0) throw new Error(`could not copy the dump out of the container: ${cp.stderr.slice(-400)}`);
-	await run("docker", ["exec", container, "rm", "-f", `/tmp/${name}`], 30_000);
 
 	const content = await readFile(path, "utf8");
 	const tables = [...content.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map((m) => m[1]);
@@ -121,20 +137,19 @@ export async function restore(ctx: Ctx, name: string, confirm: boolean) {
 			"Refusing to restore without confirm: true. This overwrites the live tracker and cannot be undone.",
 		);
 	}
-	const { cfg, container } = await config(ctx);
+	const { cfg } = await config(ctx);
 	const path = join(ctx.ozDir, "backups", name);
 	await stat(path); // throws a clear ENOENT if the name is wrong
 
 	const safety = await backup(ctx, "pre-restore");
 
-	const cp = await run("docker", ["cp", path, `${container}:/tmp/restore.sql`]);
-	if (cp.code !== 0) throw new Error(`could not copy the dump into the container: ${cp.stderr.slice(-400)}`);
-
-	const r = await run("docker", [
-		"exec", "-e", `PGPASSWORD=${cfg.password}`, container,
-		"psql", "-U", cfg.user, "-d", cfg.database, "-v", "ON_ERROR_STOP=1", "-f", "/tmp/restore.sql",
-	]);
-	await run("docker", ["exec", container, "rm", "-f", "/tmp/restore.sql"], 30_000);
+	const r = await run(
+		await pgTool("psql"),
+		["-U", cfg.user, "-h", "127.0.0.1", "-p", String(cfg.port), "-d", cfg.database,
+			"-v", "ON_ERROR_STOP=1", "-f", path],
+		300_000,
+		{ ...process.env, PGPASSWORD: cfg.password },
+	);
 	if (r.code !== 0) {
 		throw new Error(
 			`Restore failed: ${r.stderr.slice(-800)}\nThe tracker may be in a partial state. The safety backup taken first is at ${safety.path}`,

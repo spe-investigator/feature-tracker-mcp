@@ -3,6 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import pg from "pg";
+
 /**
  * The `.oz` directory: a project's tracker lives inside the project.
  *
@@ -168,17 +170,47 @@ async function ensureDockerRunning(): Promise<void> {
 	);
 }
 
+/**
+ * Does a Postgres already answer at the tracker's address?
+ *
+ * Docker is how this tracker usually *starts* a database, but it is not what
+ * the tracker talks to -- the connection URL is a plain 127.0.0.1:<port>,
+ * which a native Postgres service satisfies just as well as a published
+ * container port. Probing first makes the container an implementation detail
+ * rather than a hard requirement, which matters on hosts that cannot
+ * virtualize at all: a VPS with nested virtualization disabled cannot run
+ * Docker, but runs Postgres natively without complaint.
+ *
+ * On a Docker host this changes nothing -- the running container answers, and
+ * this short-circuits exactly where the container check below would have.
+ */
+async function databaseAnswers(url: string): Promise<boolean> {
+	const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 3000 });
+	try {
+		await client.connect();
+		await client.query("select 1");
+		return true;
+	} catch {
+		return false;
+	} finally {
+		await client.end().catch(() => {});
+	}
+}
+
 export async function ensureOz(projectRoot: string, slug: string): Promise<OzHandle> {
 	const dir = ozDir(projectRoot);
 	await mkdir(join(dir, "pgdata"), { recursive: true });
-
-	await ensureDockerRunning();
 
 	const config = await loadOrCreateConfig(dir, slug);
 	await writeFile(join(dir, ".gitignore"), GITIGNORE, "utf8");
 	await writeFile(join(dir, "docker-compose.yml"), composeFile(slug, config), "utf8");
 
 	const url = `postgresql://${config.user}:${encodeURIComponent(config.password)}@127.0.0.1:${config.port}/${config.database}`;
+
+	// An already-reachable database is the tracker, however it is hosted.
+	if (await databaseAnswers(url)) return { dir, config, url, started: false };
+
+	await ensureDockerRunning();
 
 	const running = await run("docker", [
 		"ps",
