@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import pg from "pg";
@@ -125,18 +126,98 @@ export interface OzHandle {
  * confusing version of this outage is a connection error that looks like a bug
  * in the tracker.
  */
+export type DockerMode = "auto" | "never" | "always";
+
+/**
+ * Whether to use Docker at all: `auto` (default), `never`, or `always`.
+ *
+ * Machine-level rather than per-project, because the answer is a property of
+ * the host and not of any one tracker -- a box that cannot virtualize cannot
+ * virtualize for the next project either.
+ */
+function machineConfigPath(): string {
+	return join(homedir(), ".oz", "config.json");
+}
+
+async function dockerMode(): Promise<DockerMode> {
+	const fromEnv = process.env.OZ_DOCKER?.trim().toLowerCase();
+	if (fromEnv === "auto" || fromEnv === "never" || fromEnv === "always") return fromEnv;
+	// Retired name, still honoured: it shipped, and a machine configured with
+	// it should not quietly start launching Docker again on upgrade.
+	if (process.env.OZ_NO_DOCKER) return "never";
+	try {
+		const m = (JSON.parse(await readFile(machineConfigPath(), "utf8")) as { docker?: string })
+			.docker?.trim().toLowerCase();
+		if (m === "auto" || m === "never" || m === "always") return m;
+	} catch {}
+	return "auto";
+}
+
+/**
+ * Can this machine run Docker at all -- as opposed to merely not running it?
+ *
+ * The distinction is the whole point. A stopped daemon is worth starting; a
+ * host that cannot virtualize is not, and trying anyway costs three minutes
+ * and leaves processes the operator did not ask for and cannot use.
+ *
+ * Cached: the answer cannot change within one process, and the probes are
+ * slow enough that repeating them per call would be felt.
+ */
+let dockerCapability: Promise<{ ok: boolean; why: string }> | undefined;
+function machineCanRunDocker(): Promise<{ ok: boolean; why: string }> {
+	dockerCapability ??= (async () => {
+		if ((await run("docker", ["info"], undefined, 15_000)).code === 0) {
+			return { ok: true, why: "the daemon is already running" };
+		}
+		if ((await run("docker", ["--version"], undefined, 15_000)).code !== 0) {
+			return { ok: false, why: "the docker CLI is not installed" };
+		}
+		if (process.platform === "win32") {
+			// Docker Desktop needs WSL2 or Hyper-V, and both need virtualization
+			// extensions. A guest whose host declines to expose them reports every
+			// flag false while being an otherwise healthy VM -- which is exactly the
+			// difference between "stopped" and "can never start".
+			const r = await run(
+				"powershell",
+				[
+					"-NoProfile",
+					"-Command",
+					"$p = Get-CimInstance Win32_Processor | Select-Object -First 1; " +
+						"if ($p.VirtualizationFirmwareEnabled -or $p.VMMonitorModeExtensions " +
+						"-or $p.SecondLevelAddressTranslationExtensions) { 'yes' } else { 'no' }",
+				],
+				undefined,
+				30_000,
+			);
+			if (r.stdout.trim() === "no") {
+				return {
+					ok: false,
+					why: "this machine exposes no virtualization extensions, so Docker cannot start a backend",
+				};
+			}
+		}
+		return { ok: true, why: "the daemon is stopped but the machine can start one" };
+	})();
+	return dockerCapability;
+}
+
+function noDockerMessage(why: string): string {
+	return (
+		`No Postgres answered at the tracker's address, and Docker was not tried because ${why}. ` +
+		`Start the Postgres that serves this project's tracker, or set {"docker": "always"} in ` +
+		`${machineConfigPath()} to try Docker anyway.`
+	);
+}
+
 async function ensureDockerRunning(): Promise<void> {
-	// A host that cannot run Docker at all should say so, rather than launching
-	// a Docker Desktop that will never hand over a daemon -- on a VPS with
-	// nested virtualization disabled that launch is pure noise: it starts, sits
-	// there, and the wait below still times out. Set OZ_NO_DOCKER where the
-	// tracker is expected to find an already-running Postgres (see
-	// databaseAnswers above) and Docker is not an option.
-	if (process.env.OZ_NO_DOCKER) {
-		throw new Error(
-			"No Postgres answered at the tracker's address, and OZ_NO_DOCKER is set, so Docker was not tried. " +
-				"Start the Postgres that serves this project's tracker, or unset OZ_NO_DOCKER to let Docker start one.",
-		);
+	// Docker is a means, not a requirement: what the tracker needs is a
+	// Postgres, and ensureOz has already established there is not one. Only
+	// reach for Docker if this machine can actually produce a daemon.
+	const mode = await dockerMode();
+	if (mode === "never") throw new Error(noDockerMessage('this machine is configured "docker": "never"'));
+	if (mode === "auto") {
+		const can = await machineCanRunDocker();
+		if (!can.ok) throw new Error(noDockerMessage(can.why));
 	}
 
 	const probe = async () => (await run("docker", ["info"], undefined, 15_000)).code === 0;
