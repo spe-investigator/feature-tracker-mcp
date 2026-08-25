@@ -126,6 +126,19 @@ export interface OzHandle {
  * in the tracker.
  */
 async function ensureDockerRunning(): Promise<void> {
+	// A host that cannot run Docker at all should say so, rather than launching
+	// a Docker Desktop that will never hand over a daemon -- on a VPS with
+	// nested virtualization disabled that launch is pure noise: it starts, sits
+	// there, and the wait below still times out. Set OZ_NO_DOCKER where the
+	// tracker is expected to find an already-running Postgres (see
+	// databaseAnswers above) and Docker is not an option.
+	if (process.env.OZ_NO_DOCKER) {
+		throw new Error(
+			"No Postgres answered at the tracker's address, and OZ_NO_DOCKER is set, so Docker was not tried. " +
+				"Start the Postgres that serves this project's tracker, or unset OZ_NO_DOCKER to let Docker start one.",
+		);
+	}
+
 	const probe = async () => (await run("docker", ["info"], undefined, 15_000)).code === 0;
 	if (await probe()) return;
 
