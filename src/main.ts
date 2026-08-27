@@ -37,6 +37,10 @@ const CWD = z
 
 async function withCtx<T>(cwd: string | undefined, fn: (ctx: store.Ctx) => Promise<T>) {
 	const ctx = await store.contextFor(cwd ?? process.cwd());
+	// A call arriving from a worker's own worktree is proof that worker is alive.
+	// Taking liveness from that, rather than from an explicit worker_heartbeat,
+	// is what stops a busy worker being reported stale -- see touchByTree.
+	await work.touchByTree(ctx, ctx.git.root);
 	return fn(ctx);
 }
 

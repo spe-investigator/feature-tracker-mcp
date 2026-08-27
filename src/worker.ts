@@ -33,6 +33,38 @@ async function setting(ctx: Ctx, key: string, fallback: number): Promise<number>
 }
 
 /**
+ * Refreshes liveness from the fact that a call arrived, rather than from the
+ * worker remembering to say so.
+ *
+ * An in-band heartbeat measures the wrong thing. `worker_heartbeat` is a call
+ * the worker must choose to make, so silence means "made no tracker calls" --
+ * which is exactly what a worker deep in an edit/build cycle looks like. The
+ * result was backwards: staleness fired hardest on the workers doing the most
+ * work. Observed 2026-08-27: claude-dip reported stale at 8 minutes idle while
+ * holding DIP-12 and actively writing the file it had claimed.
+ *
+ * Every tool call already carries the cwd it came from, and a worker already
+ * records the worktree it runs in. So any call arriving from a worker's own
+ * worktree is proof that worker is alive, without it having to assert anything.
+ * Called from the one place every tool passes through.
+ *
+ * Deliberately silent and non-fatal: liveness bookkeeping must never be the
+ * reason a real tool call fails.
+ */
+export async function touchByTree(ctx: Ctx, root: string) {
+	if (!root) return;
+	try {
+		await ctx.pool.query(
+			`update worker set heartbeat_at = now()
+			  where worktree = $1 and status = 'running'`,
+			[root],
+		);
+	} catch {
+		/* liveness is an observation, not a precondition */
+	}
+}
+
+/**
  * Takes a feature, if nobody else holds it.
  *
  * The claim is a lease with an expiry rather than a flag. A worker that dies
@@ -97,7 +129,11 @@ export async function heartbeat(
 		   session_id = coalesce(excluded.session_id, worker.session_id),
 		   worktree   = coalesce(excluded.worktree, worker.worktree),
 		   status = case when worker.status = 'dead' then 'running' else worker.status end`,
-		[worker, opts.goal ?? null, opts.sessionId ?? null, opts.worktree ?? null],
+		// worktree defaults to the tree the call came from. It used to be stored
+		// only when passed explicitly, so it was usually null -- and a null
+		// worktree cannot be matched by touchByTree, which would leave passive
+		// liveness silently doing nothing for exactly the workers that need it.
+		[worker, opts.goal ?? null, opts.sessionId ?? null, opts.worktree ?? ctx.git.root ?? null],
 	);
 	const minutes = await setting(ctx, "lease_minutes", 20);
 	await ctx.pool.query(
@@ -109,7 +145,15 @@ export async function heartbeat(
 }
 
 export async function workers(ctx: Ctx) {
-	const stale = await setting(ctx, "stale_after_minutes", 5);
+	// The lease is the system's own statement of how long silence is acceptable:
+	// claim() hands out a 20-minute lease, so a worker that has said nothing for
+	// 10 minutes still legitimately holds its feature. Reporting that worker as
+	// stale contradicts the lease the same module just issued -- and the shipped
+	// defaults did exactly that, staleness at 5 against a lease of 20. Take the
+	// lease as the floor so the two cannot disagree, whatever the settings say.
+	const configured = await setting(ctx, "stale_after_minutes", 5);
+	const lease = await setting(ctx, "lease_minutes", 20);
+	const stale = Math.max(configured, lease);
 	const rows = await ctx.pool.query(
 		`select w.name, w.goal, w.worktree, w.status,
 		        w.heartbeat_at,
